@@ -1,0 +1,249 @@
+/* Calendar Panel Styles */
+
+.calendar-panel {
+  padding: 24px;
+}
+
+.calendar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 24px;
+  gap: 24px;
+}
+
+.calendar-header-left {
+  flex: 1;
+}
+
+.calendar-subtitle {
+  color: #6b6b7e;
+  font-size: 14px;
+  margin-top: 8px;
+}
+
+.calendar-loading,
+.calendar-error,
+.calendar-empty {
+  padding: 40px;
+  text-align: center;
+  color: #6b6b7e;
+}
+
+.calendar-error {
+  color: #ef4444;
+}
+
+/* Calendar Container */
+.calendar-container {
+  overflow-y: auto;
+  max-height: 800px;  /* Increased from 600px to fill more screen */
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  background: white;
+}
+
+/* Calendar Table */
+.calendar-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.calendar-table thead {
+  background: #f9fafb;
+  border-bottom: 2px solid #e5e7eb;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.calendar-table th {
+  padding: 12px 16px;
+  text-align: left;
+  font-weight: 600;
+  color: #1a1a2e;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Center align post column headings */
+.calendar-table th.post-col,
+.calendar-table th.email-col {
+  text-align: center;
+}
+
+.calendar-table tbody tr {
+  border-bottom: 1px solid #f3f4f6;
+  transition: background 0.2s ease;
+}
+
+.calendar-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.calendar-table tbody tr:hover {
+  background: #f9fafb;
+}
+
+.calendar-table td {
+  padding: 16px;
+  color: #4a4a5e;
+}
+
+/* Column Specific Styles */
+.date-col {
+  font-weight: 600;
+  color: #1a1a2e;
+  width: 60px;
+}
+
+.day-col {
+  color: #6b6b7e;
+  width: 100px;
+}
+
+.micro-problem-col {
+  max-width: 400px;
+  line-height: 1.5;
+}
+
+.post-col,
+.email-col {
+  text-align: center;
+  width: 120px;
+}
+
+/* Current Week Highlight */
+.calendar-table tbody tr.current-week {
+  background: #fef3c7;
+}
+
+.calendar-table tbody tr.current-week:hover {
+  background: #fde68a;
+}
+
+/* Today Highlight */
+.calendar-table tbody tr.today {
+  background: #dbeafe;
+  font-weight: 600;
+}
+
+.calendar-table tbody tr.today:hover {
+  background: #bfdbfe;
+}
+
+.calendar-table tbody tr.today .date-col {
+  color: #2563eb;
+}
+
+/* Other Month Rows (dimmed) */
+.calendar-table tbody tr.other-month {
+  opacity: 0.5;
+}
+
+.calendar-table tbody tr.other-month .date-col,
+.calendar-table tbody tr.other-month .day-col {
+  color: #9ca3af;
+  font-style: italic;
+}
+
+/* Tick Marks */
+.tick {
+  display: inline-block;
+  font-size: 18px;
+  color: #10b981;
+  font-weight: bold;
+}
+
+/* Optional Text */
+.optional {
+  color: #9ca3af;
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* Legend */
+.calendar-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f9fafb;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #6b6b7e;
+  white-space: nowrap;
+}
+
+.legend-indicator {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid #e5e7eb;
+  flex-shrink: 0;
+}
+
+.current-week-indicator {
+  background: #fef3c7;
+}
+
+.today-indicator {
+  background: #dbeafe;
+}
+
+/* Responsive */
+@media (max-width: 1024px) {
+  .calendar-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .calendar-legend {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .calendar-container {
+    overflow-x: auto;
+  }
+
+  .calendar-table {
+    min-width: 900px;
+  }
+
+  .micro-problem-col {
+    max-width: 300px;
+  }
+}
+
+@media (max-width: 768px) {
+  .calendar-panel {
+    padding: 16px;
+  }
+
+  .calendar-table th,
+  .calendar-table td {
+    padding: 12px 8px;
+    font-size: 13px;
+  }
+
+  .micro-problem-col {
+    max-width: 200px;
+    font-size: 12px;
+  }
+
+  .calendar-legend {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
