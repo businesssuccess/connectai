@@ -5,6 +5,8 @@ import AIProcessingScreen from '../shared/AIProcessingScreen';
 import QuestionPreview from '../shared/QuestionPreview';
 import AIPromptPopup from '../shared/AIPromptPopup';
 import PasteScreen from '../shared/PasteScreen';
+import JsonFieldEditor from '../shared/JsonFieldEditor';
+import JsonFieldDisplay from '../shared/JsonFieldDisplay';
 import { sessionManager } from '../../../utils/sessionManager';
 import { getPrompt } from '../../../utils/aiPrompts';
 
@@ -48,6 +50,7 @@ export default function BuyerProfileSection({
   progress = null,
   showBackButton = false
 }) {
+  console.log('🚀 BuyerProfileSection V2 loaded');
   // Flow States:
   // 'loading' | 'welcome' | 
   // 'q1-preview' | 'q1-popup' | 'q1-paste' |
@@ -58,7 +61,10 @@ export default function BuyerProfileSection({
   
   const [flowState, setFlowState] = useState('loading');
   
-  // Answers
+  
+  // Ref to track if initial load has completed
+  const hasLoadedRef = React.useRef(false);
+  // Answers (for questions)
   const [answers, setAnswers] = useState({
     q1: '',
     q2_similar: '',
@@ -71,17 +77,29 @@ export default function BuyerProfileSection({
   const [audienceAnswer, setAudienceAnswer] = useState('');
   const [selectedAI, setSelectedAI] = useState('');
   
-  // Review mode (for edit)
-  const [existingData, setExistingData] = useState(null);
-  const [isEditing, setIsEditing] = useState(false);
+  // Review/Edit mode state
+  const [buyerProfileData, setBuyerProfileData] = useState(null); // Full JSON from n8n
+  const [isEditMode, setIsEditMode] = useState(false);
+  const [editedJson, setEditedJson] = useState(null);
+  const [isJsonFormat, setIsJsonFormat] = useState(false);
   
   /**
    * LOAD DATA ON MOUNT
    */
   useEffect(() => {
+    // Only load once
+    if (hasLoadedRef.current) return;
+    
     loadData();
   }, [userEmail]);
   
+  
+  /**
+   * DEBUG: Log flowState changes
+   */
+  useEffect(() => {
+    console.log('⚡ FlowState changed to:', flowState);
+  }, [flowState]);
   /**
    * Load existing data
    */
@@ -128,31 +146,47 @@ export default function BuyerProfileSection({
           ? buyerData[0]
           : buyerData;
         
-        // Check if we have existing data
-        const hasData = data.BuyerProfile && data.BuyerProfile !== 'PLACEHOLDER';
+        // Check for BuyerProfileJSON (new format)
+        const buyerProfileJSON = data.BuyerProfileJSON || data.buyerProfileJSON || '';
         
-        if (hasData) {
-          // Parse JSON if possible
+        if (buyerProfileJSON && buyerProfileJSON !== 'PLACEHOLDER') {
           try {
-            const parsed = JSON.parse(data.BuyerProfile);
-            setAnswers({
-              q1: parsed.q1 || data.Guru || '',
-              q2_similar: parsed.q2_similar || '',
-              q2_different: parsed.q2_different || '',
-              q3: parsed.q3 || '',
-              q4: parsed.q4 || ''
-            });
-            setExistingData(data);
+            const parsed = JSON.parse(buyerProfileJSON);
             
-            if (mode === 'update') {
-              // Edit mode - go to review
-              setFlowState('review');
+            // Check if it has the expected structure
+            if (parsed.BuyerProfile || parsed.questions) {
+              setIsJsonFormat(true);
+              setBuyerProfileData(parsed);
+              setEditedJson(parsed);
+              
+              // Pre-fill answers from questions if they exist (for Redo mode)
+              if (parsed.questions) {
+                setAnswers({
+                  q1: parsed.questions.q1 || '',
+                  q2_similar: parsed.questions.q2_similar || '',
+                  q2_different: parsed.questions.q2_different || '',
+                  q3: parsed.questions.q3 || '',
+                  q4: parsed.questions.q4 || ''
+                });
+              }
+              
+              // If we have processed BuyerProfile data, go to review
+              if (parsed.BuyerProfile && Object.keys(parsed.BuyerProfile).length > 0) {
+                setFlowState('review');
+              } else {
+                // Has questions but no processed data - start from welcome
+                const savedAI = sessionManager.getSelectedAI();
+                if (savedAI) {
+                  setSelectedAI(savedAI);
+                }
+                setFlowState('welcome');
+              }
             } else {
-              // Onboarding mode with existing data - still go to review
-              setFlowState('review');
+              // Invalid format - start from welcome
+              setFlowState('welcome');
             }
           } catch (e) {
-            // Plain text format - go to welcome to redo
+            console.error('Error parsing BuyerProfileJSON:', e);
             setFlowState('welcome');
           }
         } else {
@@ -179,6 +213,9 @@ export default function BuyerProfileSection({
         setSelectedAI(savedAI);
       }
       setFlowState('welcome');
+    } finally {
+      // Mark that initial load has completed
+      hasLoadedRef.current = true;
     }
   };
   
@@ -186,9 +223,11 @@ export default function BuyerProfileSection({
    * WELCOME SCREEN HANDLERS
    */
   const handleAISelect = (provider) => {
+    console.log('🎯 handleAISelect called:', provider);
     setSelectedAI(provider);
     sessionManager.setSelectedAI(provider);
     setFlowState('q1-preview');
+    console.log('→ Set flowState to q1-preview');
   };
   
   const handleManualSelect = () => {
@@ -274,7 +313,23 @@ export default function BuyerProfileSection({
     setFlowState('processing');
     
     try {
-      const buyerProfileJSON = JSON.stringify(answers);
+      // Build the complete structure to send
+      const buyerProfileJSON = {
+        sectionId: 'buyerProfile',
+        version: '2.0',
+        generatedAt: new Date().toISOString(),
+        source: 'ai-assisted',
+        aiProvider: selectedAI,
+        sessionId: sessionManager.getSessionId(),
+        questions: {
+          q1: answers.q1,
+          q2_similar: answers.q2_similar,
+          q2_different: answers.q2_different,
+          q3: answers.q3,
+          q4: answers.q4
+        },
+        BuyerProfile: {} // Will be filled by n8n
+      };
       
       const webhookUrl = mode === 'update'
         ? 'https://automation.connectingpieces.com/webhook/connect-ai-buyer-profile-section-update'
@@ -288,22 +343,34 @@ export default function BuyerProfileSection({
           firstName: userFirstName,
           mode: mode,
           guru: answers.q1,
-          buyerProfile: buyerProfileJSON,
-          audience: audienceAnswer,
-          sessionId: sessionManager.getSessionId()
+          buyerProfileJSON: JSON.stringify(buyerProfileJSON),
+          // Legacy support
+          buyerProfile: JSON.stringify(answers)
         })
       });
       
       if (response.ok) {
         const result = await response.json();
         
+        // Parse the returned BuyerProfileJSON
+        if (result.BuyerProfileJSON) {
+          try {
+            const parsed = JSON.parse(result.BuyerProfileJSON);
+            setBuyerProfileData(parsed);
+            setEditedJson(parsed);
+            setIsJsonFormat(true);
+          } catch (e) {
+            console.error('Error parsing returned JSON:', e);
+          }
+        }
+        
         if (mode === 'update') {
           // Update mode - go back to review
-          await loadData();
+          setFlowState('review');
           if (onSave) {
             onSave({
               sectionId: 'buyerProfile',
-              data: { guru: answers.q1, buyerProfile: buyerProfileJSON }
+              data: result
             });
           }
         } else {
@@ -311,7 +378,7 @@ export default function BuyerProfileSection({
           if (onComplete) {
             onComplete({
               sectionId: 'buyerProfile',
-              data: { guru: answers.q1, buyerProfile: buyerProfileJSON }
+              data: result
             });
           }
         }
@@ -324,14 +391,71 @@ export default function BuyerProfileSection({
       setFlowState('q4-paste');
     }
   };
+
+  /**
+   * HANDLE UPDATE (for editing existing JSON)
+   */
+  const handleUpdate = async () => {
+    if (mode !== 'update') return;
+
+    if (isEditMode && isJsonFormat) {
+      // Saving edited JSON
+      setFlowState('loading');
+      
+      try {
+        const response = await fetch(
+          'https://automation.connectingpieces.com/webhook/connect-ai-buyer-profile-section-update',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: userEmail,
+              firstName: userFirstName,
+              mode: mode,
+              guru: editedJson.questions?.q1 || '',
+              buyerProfileJSON: JSON.stringify(editedJson),
+              buyerProfile: JSON.stringify(editedJson.questions || {})
+            })
+          }
+        );
+
+        if (response.ok) {
+          setBuyerProfileData(editedJson);
+          setIsEditMode(false);
+          setFlowState('review');
+          if (onSave) {
+            onSave({
+              sectionId: 'buyerProfile',
+              data: editedJson
+            });
+          }
+        } else {
+          throw new Error('Failed to save');
+        }
+      } catch (error) {
+        console.error('Error updating buyer profile:', error);
+        alert('An error occurred. Please try again.');
+        setFlowState('review');
+      }
+    }
+  };
+
+  /**
+   * HANDLE REDO (go back to Q1 with existing answers)
+   */
+  const handleRedo = () => {
+    // Reset AI selection so user can choose again
+    setSelectedAI('');
+    sessionManager.setSelectedAI(null);
+    
+    // Answers are already populated from loadData
+    // Just go back to welcome
+    setFlowState('welcome');
+  };
   
   /**
    * REVIEW SCREEN HANDLERS
    */
-  const handleStartEditing = () => {
-    setIsEditing(true);
-    setFlowState('q1-preview');
-  };
   
   /**
    * HELPER FUNCTIONS
@@ -702,65 +826,292 @@ Different: I focus specifically on busy parents (not general audience), I emphas
   }
   
   // Review
-  if (flowState === 'review') {
+  if (flowState === 'review' && mode === 'update') {
+    return (
+      <SectionLayout
+        title="Part 2: Buyer Profile"
+        description="Review and update your buyer profile"
+        progress={null}
+        logoUrl={logoUrl}
+      >
+        {/* Action Buttons */}
+        <div style={{ marginBottom: '20px', display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+          {!isEditMode ? (
+            <>
+              <button
+                onClick={() => {
+                  if (!isJsonFormat) {
+                    alert('Cannot edit legacy format. Please use "Redo from Start" to regenerate.');
+                    return;
+                  }
+                  setIsEditMode(true);
+                }}
+                style={{
+                  padding: '10px 20px',
+                  background: '#667eea',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: isJsonFormat ? 'pointer' : 'not-allowed',
+                  fontWeight: 600,
+                  fontSize: '14px',
+                  opacity: isJsonFormat ? 1 : 0.6
+                }}
+                disabled={!isJsonFormat}
+              >
+                ✏️ Edit
+              </button>
+              <button
+                onClick={handleRedo}
+                style={{
+                  padding: '10px 20px',
+                  background: 'white',
+                  color: '#667eea',
+                  border: '2px solid #667eea',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                🔄 Redo from Start
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  setIsEditMode(false);
+                  setEditedJson(buyerProfileData);
+                }}
+                style={{
+                  padding: '10px 20px',
+                  background: 'white',
+                  color: '#667eea',
+                  border: '2px solid #667eea',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleUpdate}
+                style={{
+                  padding: '10px 20px',
+                  background: '#10b981',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                💾 Save Changes
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Content Area */}
+        {!buyerProfileData || !buyerProfileData.BuyerProfile ? (
+          <div style={{ 
+            textAlign: 'center', 
+            padding: '60px 20px',
+            background: '#f8f9fd',
+            borderRadius: '12px'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔍</div>
+            <h3 style={{ color: '#1a1a2e', marginBottom: '12px' }}>No Buyer Profile Found</h3>
+            <p style={{ color: '#6b6b7e' }}>Complete the onboarding to set your buyer profile.</p>
+          </div>
+        ) : isEditMode ? (
+          /* EDIT MODE: JSON Editor */
+          <div>
+            {isJsonFormat ? (
+              <>
+                <div style={{ 
+                  marginBottom: '20px', 
+                  padding: '16px',
+                  background: '#f0f7ff',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: '8px',
+                  color: '#1e40af',
+                  fontSize: '14px'
+                }}>
+                  💡 <strong>Edit your buyer profile below.</strong> All fields auto-size as you type. Changes are saved when you click "Save Changes" above.
+                </div>
+                <JsonFieldEditor 
+                  data={editedJson.BuyerProfile}
+                  onChange={(updatedData) => {
+                    setEditedJson({
+                      ...editedJson,
+                      BuyerProfile: updatedData
+                    });
+                  }}
+                />
+              </>
+            ) : (
+              <div style={{ 
+                padding: '20px',
+                background: '#fef3c7',
+                border: '1px solid #fbbf24',
+                borderRadius: '8px',
+                color: '#92400e'
+              }}>
+                ⚠️ <strong>Legacy Format.</strong> Cannot edit. Please use "Redo from Start".
+              </div>
+            )}
+          </div>
+        ) : (
+          /* VIEW MODE: Formatted Display */
+          <div>
+            {isJsonFormat ? (
+              /* JSON Format - Show structured fields */
+              <div style={{
+                padding: '24px',
+                background: '#f8f9fd',
+                border: '2px solid #e5e7f5',
+                borderRadius: '12px'
+              }}>
+                <JsonFieldDisplay 
+                  data={buyerProfileData.BuyerProfile}
+                />
+
+                {/* Metadata */}
+                <div style={{
+                  paddingTop: '16px',
+                  marginTop: '20px',
+                  borderTop: '1px solid #e5e7f5',
+                  fontSize: '12px',
+                  color: '#6b6b7e'
+                }}>
+                  <div><strong>Source:</strong> {buyerProfileData.source || 'N/A'}</div>
+                  {buyerProfileData.aiProvider && (
+                    <div><strong>AI Provider:</strong> {buyerProfileData.aiProvider}</div>
+                  )}
+                  {buyerProfileData.generatedAt && (
+                    <div><strong>Generated:</strong> {new Date(buyerProfileData.generatedAt).toLocaleString()}</div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Legacy format */
+              <div style={{
+                padding: '20px',
+                background: '#fef3c7',
+                border: '1px solid #fbbf24',
+                borderRadius: '8px',
+                color: '#92400e'
+              }}>
+                ⚠️ <strong>Legacy Format.</strong> Use "Redo from Start" to update to new format.
+              </div>
+            )}
+          </div>
+        )}
+      </SectionLayout>
+    );
+  }
+
+  // Review mode for onboarding (simpler, just show completion)
+  if (flowState === 'review' && mode === 'onboarding') {
     return (
       <SectionLayout title="Part 2: Buyer Profile" progress={progress} logoUrl={logoUrl}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px' }}>
-          <div style={{ background: '#f8f9fd', borderRadius: '12px', padding: '32px', marginBottom: '24px' }}>
-            <h3 style={{ fontSize: '20px', fontWeight: 600, color: '#1a1a2e', marginBottom: '20px' }}>
-              Your Buyer Profile
-            </h3>
-            
-            {/* Q1 */}
-            <div style={{ marginBottom: '24px' }}>
-              <p style={{ fontSize: '14px', fontWeight: 600, color: '#667eea', marginBottom: '8px' }}>TOP DOG:</p>
-              <p style={{ fontSize: '15px', color: '#2d2d44', lineHeight: '1.6' }}>{answers.q1}</p>
-            </div>
-            
-            {/* Q2 */}
-            <div style={{ marginBottom: '24px' }}>
-              <p style={{ fontSize: '14px', fontWeight: 600, color: '#667eea', marginBottom: '8px' }}>SIMILAR:</p>
-              <p style={{ fontSize: '15px', color: '#2d2d44', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>{answers.q2_similar}</p>
-            </div>
-            
-            <div style={{ marginBottom: '24px' }}>
-              <p style={{ fontSize: '14px', fontWeight: 600, color: '#667eea', marginBottom: '8px' }}>DIFFERENT:</p>
-              <p style={{ fontSize: '15px', color: '#2d2d44', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>{answers.q2_different}</p>
-            </div>
-            
-            {/* Q3 */}
-            <div style={{ marginBottom: '24px' }}>
-              <p style={{ fontSize: '14px', fontWeight: 600, color: '#667eea', marginBottom: '8px' }}>SALES COPY:</p>
-              <p style={{ fontSize: '15px', color: '#2d2d44', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>{answers.q3}</p>
-            </div>
-            
-            {/* Q4 */}
-            <div>
-              <p style={{ fontSize: '14px', fontWeight: 600, color: '#667eea', marginBottom: '8px' }}>YOUR OFFER:</p>
-              <p style={{ fontSize: '15px', color: '#2d2d44', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>{answers.q4}</p>
-            </div>
-          </div>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px', textAlign: 'center' }}>
+          <div style={{ fontSize: '64px', marginBottom: '20px' }}>✅</div>
+          <h2 style={{ fontSize: '28px', fontWeight: 600, color: '#1a1a2e', marginBottom: '16px' }}>
+            Buyer Profile Complete!
+          </h2>
+          <p style={{ fontSize: '16px', color: '#6b6b7e', marginBottom: '32px' }}>
+            Your buyer profile has been generated and saved. You can continue to the next section or redo this part.
+          </p>
           
-          <button
-            onClick={handleStartEditing}
-            style={{
-              display: 'block',
-              width: '100%',
-              maxWidth: '400px',
-              margin: '0 auto',
-              padding: '16px 32px',
-              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-              color: 'white',
-              border: 'none',
+          {buyerProfileData && buyerProfileData.BuyerProfile && (
+            <div style={{
+              padding: '24px',
+              background: '#f8f9fd',
+              border: '2px solid #e5e7f5',
               borderRadius: '12px',
-              fontSize: '16px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)'
-            }}
-          >
-            Edit Answers
-          </button>
+              marginBottom: '32px',
+              textAlign: 'left'
+            }}>
+              <JsonFieldDisplay 
+                data={buyerProfileData.BuyerProfile}
+              />
+            </div>
+          )}
+          
+          {/* Button Group */}
+          <div style={{
+            display: 'flex',
+            gap: '16px',
+            justifyContent: 'center',
+            alignItems: 'center'
+          }}>
+            {/* Redo Button */}
+            <button
+              onClick={handleRedo}
+              style={{
+                padding: '16px 32px',
+                background: 'white',
+                color: '#667eea',
+                border: '2px solid #667eea',
+                borderRadius: '12px',
+                fontSize: '16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.background = '#667eea';
+                e.currentTarget.style.color = 'white';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.background = 'white';
+                e.currentTarget.style.color = '#667eea';
+              }}
+            >
+              🔄 Redo from Start
+            </button>
+            
+            {/* Continue Button */}
+            <button
+              onClick={() => {
+                if (onComplete) {
+                  onComplete({
+                    sectionId: 'buyerProfile',
+                    data: buyerProfileData
+                  });
+                }
+              }}
+              style={{
+                padding: '16px 48px',
+                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                color: 'white',
+                border: 'none',
+                borderRadius: '12px',
+                fontSize: '16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
+                transition: 'all 0.2s'
+              }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.transform = 'translateY(-2px)';
+                e.currentTarget.style.boxShadow = '0 6px 16px rgba(102, 126, 234, 0.4)';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.transform = 'translateY(0)';
+                e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.3)';
+              }}
+            >
+              Continue to Next Section →
+            </button>
+          </div>
+
         </div>
       </SectionLayout>
     );

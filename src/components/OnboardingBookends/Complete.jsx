@@ -4,7 +4,7 @@ import VimeoPlayer from '../VimeoPlayer';
 /**
  * OnboardingComplete Component
  * Final screen users see after completing all onboarding sections
- * Shows before redirecting to dashboard
+ * Shows options to refine profile or start generating content
  * 
  * Props:
  * - config: Configuration object with completion settings
@@ -22,25 +22,25 @@ export default function OnboardingComplete({
 }) {
   const completionConfig = config?.completion || {};
   
-  const title = completionConfig.title || "🎉 Onboarding Complete!";
-  const subtitle = completionConfig.subtitle || `Great work, ${userFirstName || 'there'}! Your Connect AI workspace is ready.`;
-  const description = completionConfig.description || "We've created your personalized AI workspace based on your answers. You now have access to all your tools, templates, and automations.";
+  const title = "✅ Profile Complete!"; // Force this title, ignore config
+  const subtitle = completionConfig.subtitle || `Great work, ${userFirstName || 'there'}! Your Connect AI profile is ready.`;
   const videoUrl = completionConfig.videoUrl || null;
-  const nextSteps = completionConfig.nextSteps || [
-    {
-      title: "Explore Your Dashboard",
-      description: "Check out your personalized home panel and quick-access tools"
-    },
-    {
-      title: "Review Your Profile",
-      description: "You can update your audience, voice, and positioning anytime"
-    },
-    {
-      title: "Start Creating",
-      description: "Use your Social Calendar, Buckets, and Reputation Builder to begin"
+
+  const handleRefineProfile = () => {
+    // Mark onboarding as complete before navigating
+    if (onContinue) {
+      onContinue();
     }
-  ];
-  const buttonText = completionConfig.buttonText || "Go to Dashboard";
+    window.location.href = '/profile';
+  };
+
+  const handleGenerateMicroProblems = () => {
+    // Mark onboarding as complete before navigating
+    if (onContinue) {
+      onContinue();
+    }
+    window.location.href = '/micro-problems?source=generate';
+  };
 
   return (
     <div className="App">
@@ -89,51 +89,50 @@ export default function OnboardingComplete({
           <p className="completion-subtitle">{subtitle}</p>
         </div>
 
-        {/* Two-Column Layout: Video + Next Steps */}
-        <div className={`completion-content-grid ${!videoUrl ? 'no-video' : ''}`}>
-          {/* Video Column (if provided) */}
-          {videoUrl && (
-            <div className="completion-video-column">
-              <VimeoPlayer
-                videoUrl={videoUrl}
-                size="large"
-                title="Next Steps - Welcome to Connect AI"
-                allowExpand={true}
-              />
+        {/* Video (if provided) - Removed green description box */}
+        {videoUrl && (
+          <div className="completion-video-section">
+            <VimeoPlayer
+              videoUrl={videoUrl}
+              size="large"
+              title="What's Next - Connect AI Profile Setup"
+              allowExpand={true}
+            />
+          </div>
+        )}
+
+        {/* Two Action Buttons */}
+        <div className="completion-actions">
+          <h3>What would you like to do next?</h3>
+          
+          <div className="action-buttons-grid">
+            {/* Refine Profile Button */}
+            <div className="action-card">
+              <div className="action-icon">✏️</div>
+              <h4>Refine Your Profile</h4>
+              <p>Review and update your audience, voice, positioning, and marketing buckets in the Profile Editor</p>
+              <button
+                onClick={handleRefineProfile}
+                className="button-action button-secondary"
+              >
+                Go to Profile Editor
+              </button>
             </div>
-          )}
 
-          {/* Next Steps Column */}
-          {nextSteps && nextSteps.length > 0 && (
-            <div className="completion-next-steps-column">
-              <div className="completion-next-steps">
-                <h3>Next Steps:</h3>
-                <div className="next-steps-list">
-                  {nextSteps.map((step, index) => (
-                    <div key={index} className="next-step-card">
-                      <div className="step-number">{index + 1}</div>
-                      <h4>{step.title}</h4>
-                      <p>{step.description}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {/* Generate Micro Problems Button */}
+            <div className="action-card action-card-primary">
+              <div className="action-icon">🚀</div>
+              <h4>Generate Micro Problems</h4>
+              <p>Jump straight into creating your first batch of AI-powered micro problems for your audience</p>
+              <button
+                onClick={handleGenerateMicroProblems}
+                className="button-action button-primary"
+              >
+                Generate Micro Problems →
+              </button>
             </div>
-          )}
+          </div>
         </div>
-
-        {/* Description - MOVED BELOW grid */}
-        <div className="completion-description">
-          <p>{description}</p>
-        </div>
-
-        {/* Continue Button */}
-        <button
-          onClick={onContinue}
-          className="button-next completion-continue-button"
-        >
-          {buttonText}
-        </button>
 
         {/* Countdown Timer (if provided) */}
         {redirectCountdown !== null && redirectCountdown > 0 && (
@@ -145,7 +144,7 @@ export default function OnboardingComplete({
 
       <style jsx>{`
         .completion-container {
-          max-width: 1200px;
+          max-width: 1100px;
           text-align: center;
           position: relative;
           z-index: 100;
@@ -180,7 +179,7 @@ export default function OnboardingComplete({
         }
 
         .completion-header {
-          margin-bottom: 20px;
+          margin-bottom: 16px;
         }
 
         .completion-header h1 {
@@ -196,135 +195,119 @@ export default function OnboardingComplete({
           font-weight: 500;
         }
 
-        .completion-description {
-          margin: 20px 0;
-          padding: 16px 20px;
-          background: #eefbf1;
-          border-radius: 12px;
-          border: 2px solid #b2e6c0;
-        }
-
-        .completion-description p {
-          color: #2d5d3a;
-          line-height: 1.6;
-          margin: 0;
-          font-size: 14px;
-        }
-
-        /* Two-Column Grid Layout - Auto-fit columns */
-        .completion-content-grid {
-          display: grid;
-          grid-template-columns: auto 1fr;
-          gap: 30px;
-          margin: 24px 0;
-          align-items: start;
-        }
-
-        /* Single column when no video */
-        .completion-content-grid.no-video {
-          grid-template-columns: 1fr;
+        .completion-video-section {
+          margin: 24px auto;
           max-width: 700px;
-          margin-left: auto;
-          margin-right: auto;
         }
 
-        .completion-video-column {
-          display: flex;
-          flex-direction: column;
-          justify-content: flex-start;
+        .completion-actions {
+          margin: 32px 0 24px;
         }
 
-        .completion-next-steps-column {
-          display: flex;
-          flex-direction: column;
-          justify-content: flex-start;
-        }
-
-        .completion-next-steps {
-          text-align: left;
-          height: 100%;
-        }
-
-        .completion-next-steps h3 {
+        .completion-actions h3 {
+          font-size: 20px;
           color: #2d2d44;
-          font-size: 18px;
-          margin-bottom: 16px;
-          text-align: left;
+          margin-bottom: 24px;
+          font-weight: 600;
         }
 
-        .next-steps-list {
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
+        .action-buttons-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 24px;
+          max-width: 900px;
+          margin: 0 auto;
         }
 
-        .next-step-card {
+        .action-card {
           background: white;
           border: 2px solid #e5e7f5;
-          border-radius: 12px;
-          padding: 16px 20px;
-          text-align: left;
-          position: relative;
-          transition: transform 0.2s, box-shadow 0.2s;
+          border-radius: 16px;
+          padding: 28px 24px;
+          text-align: center;
+          transition: all 0.3s ease;
         }
 
-        .next-step-card:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+        .action-card:hover {
+          transform: translateY(-4px);
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
           border-color: #667eea;
         }
 
-        .step-number {
-          position: absolute;
-          top: -10px;
-          left: 16px;
-          width: 26px;
-          height: 26px;
-          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-          color: white;
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-weight: bold;
+        .action-card-primary {
+          border-color: #667eea;
+          background: linear-gradient(135deg, #f8f9ff 0%, #ffffff 100%);
+        }
+
+        .action-card-primary:hover {
+          border-color: #764ba2;
+          box-shadow: 0 12px 32px rgba(102, 126, 234, 0.2);
+        }
+
+        .action-icon {
+          font-size: 48px;
+          margin-bottom: 12px;
+          line-height: 1;
+        }
+
+        .action-card h4 {
+          font-size: 18px;
+          color: #1a1a2e;
+          margin: 0 0 12px 0;
+          font-weight: 600;
+        }
+
+        .action-card p {
           font-size: 14px;
+          color: #6b6b7e;
+          line-height: 1.6;
+          margin: 0 0 20px 0;
+          min-height: 48px;
+        }
+
+        .button-action {
+          width: 100%;
+          padding: 14px 24px;
+          font-size: 15px;
+          font-weight: 600;
+          border-radius: 8px;
+          border: none;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+
+        .button-secondary {
+          background: white;
+          color: #667eea;
+          border: 2px solid #667eea;
+        }
+
+        .button-secondary:hover {
+          background: #667eea;
+          color: white;
+          transform: translateY(-2px);
           box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
         }
 
-        .next-step-card h4 {
-          color: #2d2d44;
-          font-size: 15px;
-          margin: 6px 0 6px 0;
+        .button-primary {
+          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+          color: white;
+          box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
         }
 
-        .next-step-card p {
-          color: #6b6b7e;
-          font-size: 13px;
-          line-height: 1.5;
-          margin: 0;
-        }
-
-        .completion-continue-button {
-          margin-top: 24px;
-          padding: 16px 40px;
-          font-size: 16px;
+        .button-primary:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 6px 16px rgba(102, 126, 234, 0.4);
         }
 
         .completion-countdown {
-          margin-top: 12px;
+          margin-top: 16px;
           color: #6b6b7e;
           font-size: 13px;
           font-style: italic;
         }
 
-        /* Tablet and below */
-        @media (max-width: 1024px) {
-          .completion-content-grid {
-            grid-template-columns: 1fr;
-            gap: 24px;
-          }
-        }
-
+        /* Tablet */
         @media (max-width: 768px) {
           .completion-container {
             max-width: 100%;
@@ -338,32 +321,32 @@ export default function OnboardingComplete({
             font-size: 16px;
           }
 
-          .completion-next-steps h3 {
-            font-size: 16px;
+          .action-buttons-grid {
+            grid-template-columns: 1fr;
+            gap: 20px;
           }
 
-          .next-step-card {
-            padding: 14px 18px;
+          .action-card {
+            padding: 24px 20px;
           }
 
-          .completion-continue-button {
-            padding: 14px 32px;
-            font-size: 15px;
+          .action-card p {
+            min-height: auto;
+          }
+
+          .completion-actions h3 {
+            font-size: 18px;
           }
         }
 
-        /* Small laptop screens (like MacBooks) */
+        /* Small laptop screens */
         @media (max-height: 800px) {
-          .completion-container {
-            max-width: 1100px;
-          }
-
           .completion-icon {
             margin-bottom: 12px;
           }
 
           .completion-header {
-            margin-bottom: 16px;
+            margin-bottom: 12px;
           }
 
           .completion-header h1 {
@@ -375,52 +358,50 @@ export default function OnboardingComplete({
             font-size: 16px;
           }
 
-          .completion-content-grid {
-            margin: 20px 0;
-            gap: 24px;
+          .completion-video-section {
+            margin: 20px auto;
           }
 
-          .completion-next-steps h3 {
+          .completion-actions {
+            margin: 24px 0 20px;
+          }
+
+          .completion-actions h3 {
+            font-size: 18px;
+            margin-bottom: 20px;
+          }
+
+          .action-buttons-grid {
+            gap: 20px;
+          }
+
+          .action-card {
+            padding: 24px 20px;
+          }
+
+          .action-icon {
+            font-size: 40px;
+            margin-bottom: 10px;
+          }
+
+          .action-card h4 {
             font-size: 16px;
-            margin-bottom: 12px;
+            margin: 0 0 10px 0;
           }
 
-          .next-steps-list {
-            gap: 12px;
-          }
-
-          .next-step-card {
-            padding: 14px 18px;
-          }
-
-          .next-step-card h4 {
-            font-size: 14px;
-            margin: 4px 0 4px 0;
-          }
-
-          .next-step-card p {
-            font-size: 12px;
-            line-height: 1.4;
-          }
-
-          .completion-description {
-            margin: 16px 0;
-            padding: 14px 18px;
-          }
-
-          .completion-description p {
+          .action-card p {
             font-size: 13px;
-            line-height: 1.5;
+            margin: 0 0 16px 0;
+            min-height: 40px;
           }
 
-          .completion-continue-button {
-            margin-top: 20px;
-            padding: 14px 36px;
-            font-size: 15px;
+          .button-action {
+            padding: 12px 20px;
+            font-size: 14px;
           }
 
           .completion-countdown {
-            margin-top: 10px;
+            margin-top: 12px;
             font-size: 12px;
           }
         }

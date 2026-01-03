@@ -1,696 +1,971 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import SectionLayout from '../shared/SectionLayout';
 import LoadingScreen from '../shared/LoadingScreen';
 import AIProcessingScreen from '../shared/AIProcessingScreen';
-import AISelectionScreen from '../shared/AISelectionScreen';
+import QuestionPreview from '../shared/QuestionPreview';
+import AIPromptPopup from '../shared/AIPromptPopup';
+import PasteScreen from '../shared/PasteScreen';
 import JsonFieldEditor from '../shared/JsonFieldEditor';
-import { debugLog } from '../../../utils/auth';
+import JsonFieldDisplay from '../shared/JsonFieldDisplay';
+import { sessionManager } from '../../../utils/sessionManager';
+import { getPrompt } from '../../../utils/aiPrompts';
 
 /**
- * SuperPowerSection Component - 4 Interview Questions with AI Assist
+ * SuperPowersSection Component - V2
  * 
- * Part 3 of 5 - Superpower Discovery
+ * Multi-step guided process with AI assistance
  * 
  * FLOW:
- * 1. Load user data (audience, buyer profile) for context
- * 2. Ask 4 interview questions sequentially
- * 3. Each question has AI helper (personalized based on context)
- * 4. Q4 is special: AI suggests blind spots, user validates
- * 5. Submit all answers to n8n for synthesis
- * 6. Move to next section
- * 
- * NO MANUAL OPTION - Everyone gets AI assistance
+ * 1. Loading - Fetch existing data (audience, buyer profile for context)
+ * 2. Welcome - Video + AI selection (ONCE)
+ * 3. Q1 Preview → Popup → Paste → Save Q1 (Transformation)
+ * 4. Q2 Preview → Popup → Paste → Save Q2 (Proof)
+ * 5. Q3 Preview → Popup → Paste → Save Q3 (Natural Gifts)
+ * 6. Q4 Preview → Popup → Paste → Save Q4 (Blind Spots)
+ * 7. Processing - n8n generates superPowerProfile
+ * 8. Review - JsonFieldDisplay (VIEW) or JsonFieldEditor (EDIT)
  */
 
-const INTERVIEW_QUESTIONS = [
-  {
-    number: 1,
-    key: 'transformation',
-    question: "If someone worked with you for 6 months, what would be different about them?",
-    description: "Not just results (more clients, more revenue) - but who they'd BECOME.",
-    subtext: [
-      "What would they feel?",
-      "How would they show up differently?",
-      "What would they stop doing or start believing?"
-    ],
-    placeholder: "Describe the transformation you create...",
-    example: "They'd go from feeling scattered and overwhelmed by strategies to having crystal-clear positioning and a sustainable, repeatable system. They'd show up with confidence knowing exactly who they serve and why they're the best choice. They'd stop second-guessing and start owning their unique value.",
-    rows: 6,
-    hasAIHelper: true,
-    aiHelperText: "🤖 Need help describing this?",
-    aiHelperKey: 'superPower.transformation'
-  },
-  {
-    number: 2,
-    key: 'proof',
-    question: "Think of your proudest client transformation.",
-    description: "What did YOU specifically do or bring that made the difference?",
-    subtext: [
-      "Not what they did - what YOU did that unlocked their success",
-      "Could be how you explained something, a question you asked, a reframe you offered, or just how you showed up"
-    ],
-    placeholder: "Share the story and what you specifically did...",
-    example: "I helped a coach see that her 'scattered' energy wasn't a flaw - it was her superpower of seeing connections others miss. I asked her 'What if the thing you're trying to fix is actually your biggest asset?' That one reframe unlocked everything. She went from hiding her complexity to building her entire positioning around being the 'connection spotter' for her niche.",
-    rows: 6,
-    hasAIHelper: true,
-    aiHelperText: "🤖 Help me see the pattern",
-    aiHelperKey: 'superPower.proof'
-  },
-  {
-    number: 3,
-    key: 'naturalGifts',
-    question: "What comes naturally to you that others seem to struggle with?",
-    description: "This could be a way of thinking, communicating, or being.",
-    subtext: [
-      "A way of thinking (seeing patterns, making connections)",
-      "A way of communicating (making complex things simple)",
-      "A way of being (creating safety, holding space, staying calm)",
-      "Something that feels effortless to you but hard for others"
-    ],
-    placeholder: "Describe what feels effortless to you...",
-    example: "Making complex positioning concepts simple. People always tell me 'You explained in 5 minutes what I've been trying to understand for months.' I can see the core pattern in someone's scattered ideas and reflect it back in a way that makes everything click. It feels obvious to me, but apparently it's not.",
-    rows: 6,
-    hasAIHelper: true,
-    aiHelperText: "🤖 Help me see my gifts",
-    aiHelperKey: 'superPower.naturalGifts'
-  },
-  {
-    number: 4,
-    key: 'blindSpotsIntro',
-    type: 'intro', // NEW: Intro screen before AI generation
-    question: "Now let's discover your blind spot superpowers",
-    description: "These are gifts you're exceptional at but might not recognize as unique.",
-    subtext: [
-      "We'll analyze your answers and positioning",
-      "AI will surface patterns you might not see",
-      "Takes about 30 seconds"
-    ]
-  },
-  {
-    number: 4,
-    key: 'blindSpots',
-    type: 'validation', // Validation screen (auto-skipped if AI used)
-    question: "Based on everything you've shared, here are your potential blind spot superpowers:",
-    description: "These are things you're exceptional at but might not recognize as unique.",
-    subtext: [
-      "Check the ones that resonate",
-      "Edit any that need adjustment",
-      "Add others you're thinking of"
-    ],
-    hasAIHelper: true,
-    aiHelperText: "🤔 Not sure about these?",
-    aiHelperKey: 'superPower.blindSpots'
-  }
-];
+// AI Provider URLs
+const AI_PROVIDER_URLS = {
+  'chatgpt': 'https://chat.openai.com/',
+  'claude': 'https://claude.ai/',
+  'gemini': 'https://gemini.google.com/',
+  'other': ''
+};
 
-export default function SuperPowerSection({
-  userEmail,
-  onComplete,  // Changed from onNext - matches parent prop name
-  onSave, // For update mode
+export default function SuperPowersSection({
   mode = 'onboarding',
-  logoUrl
+  userEmail,
+  userFirstName = 'User',
+  logoUrl,
+  onComplete,
+  onBack,
+  onSave,
+  progress = null,
+  showBackButton = false
 }) {
-  // ===== STATE =====
-  const [flowState, setFlowState] = useState('loading'); // loading, input, ai-helper, processing, viewing (for update mode)
+  console.log('🚀 SuperPowersSection V2 FIXED loaded - with clipboard + window fixes');
+  
+  // Flow States:
+  // 'loading' | 'welcome' | 
+  // 'q1-preview' | 'q1-popup' | 'q1-paste' |
+  // 'q2-preview' | 'q2-popup' | 'q2-paste' |
+  // 'q3-preview' | 'q3-popup' | 'q3-paste' |
+  // 'q4-preview' | 'q4-popup' | 'q4-paste' |
+  // 'processing' | 'review'
+  
+  const [flowState, setFlowState] = useState('loading');
   const [loadingMessage, setLoadingMessage] = useState('Loading your information...');
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   
-  // NEW: State for view/edit mode
-  const [existingSuperPower, setExistingSuperPower] = useState(null);
-  const [isEditMode, setIsEditMode] = useState(false);
-  const [editedJson, setEditedJson] = useState('');
-  
-  // Context data from previous sections
-  const [audienceAnswer, setAudienceAnswer] = useState('');
-  const [topDogName, setTopDogName] = useState('');
-  const [topDogDifferent, setTopDogDifferent] = useState('');
-  const [buyerProfileData, setBuyerProfileData] = useState('');
-  
-  // Interview answers
+  // Answers (for questions)
   const [answers, setAnswers] = useState({
     transformation: '',
     proof: '',
     naturalGifts: '',
-    blindSpotsValidated: [] // Array of validated blind spots
+    blindSpots: ''
   });
   
-  // AI Helper state
-  const [aiHelperActive, setAiHelperActive] = useState(false);
-  const [aiHelperQuestion, setAiHelperQuestion] = useState(null);
+  // Supporting data (for prompts)
+  const [audienceAnswer, setAudienceAnswer] = useState('');
+  const [topDogName, setTopDogName] = useState('');
+  const [selectedAI, setSelectedAI] = useState('');
   
-  // Blind spot suggestions (generated by AI for Q4)
-  const [blindSpotSuggestions, setBlindSpotSuggestions] = useState([]);
-  
-  // Refs
-  const textareaRefs = useRef({});
+  // Review/Edit mode state
+  const [superPowersData, setSuperPowersData] = useState(null);
+  const [isEditMode, setIsEditMode] = useState(false);
+  const [editedJson, setEditedJson] = useState(null);
+  const [isJsonFormat, setIsJsonFormat] = useState(false);
 
   /**
-   * Load user context data on mount
+   * LOAD DATA ON MOUNT
    */
   useEffect(() => {
-    loadContextData();
+    loadData();
   }, [userEmail]);
 
   /**
-   * Load context from previous sections (Audience + Buyer Profile)
+   * DEBUG: Log flowState changes
    */
-  const loadContextData = async () => {
+  useEffect(() => {
+    console.log('⚡ FlowState changed to:', flowState);
+  }, [flowState]);
+
+  /**
+   * Load existing data
+   */
+  const loadData = async () => {
     if (!userEmail) {
-      setFlowState('input');
+      const savedAI = sessionManager.getSelectedAI();
+      if (savedAI) {
+        setSelectedAI(savedAI);
+      }
+      setFlowState('welcome');
       return;
     }
-
+    
     setFlowState('loading');
-    setLoadingMessage('Loading your profile...');
-
+    
     try {
-      // Load user profile (has Audience field)
-      const userProfileResponse = await fetch(
+      // 1. Get user profile (for Audience)
+      const profileResponse = await fetch(
         `https://automation.connectingpieces.com/webhook/get-user-profile?email=${encodeURIComponent(userEmail)}`,
         { method: 'GET' }
       );
-
-      if (userProfileResponse.ok) {
-        const userProfileData = await userProfileResponse.json();
-        console.log('=== USER PROFILE DATA ===');
-        console.log('User Profile Response:', userProfileData);
-        console.log('Type:', typeof userProfileData);
-        console.log('Is Array?', Array.isArray(userProfileData));
+      
+      if (profileResponse.ok) {
+        const profileData = await profileResponse.json();
+        const audience = Array.isArray(profileData) && profileData.length > 0
+          ? profileData[0].Audience || ''
+          : profileData.Audience || '';
         
-        const keys = Array.isArray(userProfileData) && userProfileData.length > 0 
-          ? Object.keys(userProfileData[0]) 
-          : Object.keys(userProfileData);
-        
-        console.log('Keys:', keys);
-        console.log('Available fields:', keys.join(', '));
-        
-        let audience = '';
-        if (Array.isArray(userProfileData) && userProfileData.length > 0) {
-          console.log('Processing as array, first item:', userProfileData[0]);
-          console.log('First item keys:', Object.keys(userProfileData[0]));
-          
-          // Try multiple possible field names
-          audience = userProfileData[0].Audience || 
-                     userProfileData[0].audience || 
-                     userProfileData[0].AudienceAnswer ||
-                     userProfileData[0].audienceAnswer || '';
-          
-          console.log('Audience from array:', audience?.substring(0, 100));
-        } else {
-          console.log('Processing as object');
-          console.log('Direct keys:', keys);
-          
-          // Try multiple possible field names
-          audience = userProfileData.Audience || 
-                     userProfileData.audience || 
-                     userProfileData.AudienceAnswer ||
-                     userProfileData.audienceAnswer || '';
-          
-          console.log('Audience from object:', audience?.substring(0, 100));
-        }
-        
-        if (audience && audience.trim() && audience !== 'PLACEHOLDER') {
+        if (audience && audience !== 'PLACEHOLDER') {
           setAudienceAnswer(audience);
-          console.log('✅ Loaded audience - length:', audience.length);
-        } else {
-          console.log('⚠️ Audience not loaded:', {
-            exists: !!audience,
-            isEmpty: !audience?.trim(),
-            isPlaceholder: audience === 'PLACEHOLDER',
-            value: audience?.substring(0, 50),
-            availableKeys: keys
-          });
         }
-        
-        // NEW: Load existing SuperPower data if in update mode
-        if (mode === 'update') {
-          const superPowerData = Array.isArray(userProfileData) && userProfileData.length > 0
-            ? userProfileData[0].SuperPower || userProfileData[0].superPower || ''
-            : userProfileData.SuperPower || userProfileData.superPower || '';
-          
-          if (superPowerData && superPowerData.trim()) {
-            try {
-              // Try parsing as JSON
-              const parsed = JSON.parse(superPowerData);
-              setExistingSuperPower(parsed);
-              setEditedJson(parsed); // Store as object for JsonFieldEditor
-              console.log('✅ Loaded existing SuperPower (JSON format)');
-            } catch (e) {
-              // Plain text legacy format
-              setExistingSuperPower(superPowerData);
-              setEditedJson(superPowerData);
-              console.log('✅ Loaded existing SuperPower (plain text format)');
-            }
-          } else {
-            console.log('⚠️ No existing SuperPower data found');
-          }
-        }
-      } else {
-        console.log('❌ User profile fetch failed:', userProfileResponse.status);
       }
-
-      // Load Buyer Profile data
-      const buyerProfileResponse = await fetch(
+      
+      // 2. Get buyer profile data (for context)
+      const buyerResponse = await fetch(
         `https://automation.connectingpieces.com/webhook/connect-ai-buyer-profile-section-data?email=${encodeURIComponent(userEmail)}`,
         { method: 'GET' }
       );
-
-      if (buyerProfileResponse.ok) {
-        const data = await buyerProfileResponse.json();
+      
+      if (buyerResponse.ok) {
+        const buyerData = await buyerResponse.json();
+        const data = Array.isArray(buyerData) && buyerData.length > 0
+          ? buyerData[0]
+          : buyerData;
         
-        let buyerProfile = '';
-        let guru = '';
-        if (Array.isArray(data) && data.length > 0) {
-          buyerProfile = data[0].BuyerProfile || data[0].buyerProfile || '';
-          guru = data[0].Guru || data[0].guru || '';
-        } else {
-          buyerProfile = data.buyerProfile || data.BuyerProfile || '';
-          guru = data.guru || data.Guru || '';
-        }
-
-        setBuyerProfileData(buyerProfile);
-        
-        // Extract top dog name and "different" section
-        if (buyerProfile) {
+        // Try to get buyer profile
+        const buyerProfileJSON = data.BuyerProfileJSON || data.buyerProfileJSON || '';
+        if (buyerProfileJSON && buyerProfileJSON !== 'PLACEHOLDER') {
           try {
-            // Try parsing as JSON first
-            const parsed = JSON.parse(buyerProfile);
-            setTopDogName(parsed.q1 || '');
-            setTopDogDifferent(parsed.q2?.different || '');
-            console.log('✅ Loaded buyer profile context (JSON)');
-          } catch (e) {
-            // If not JSON, it might be plain text or from old format
-            // Just use the guru field if available
-            if (guru) {
-              setTopDogName(guru);
-              console.log('✅ Loaded top dog from Guru field');
-            } else {
-              console.warn('Buyer profile is not JSON and no Guru field available');
+            const parsed = JSON.parse(buyerProfileJSON);
+            if (parsed.questions) {
+              setTopDogName(parsed.questions.q1 || '');
             }
-          }
-        }
-        
-        debugLog('Buyer Profile loaded:', { guru, topDogName });
-      }
-
-      // Set appropriate flow state based on mode
-      if (mode === 'update') {
-        setFlowState('viewing'); // Show view/edit screen
-      } else {
-        setFlowState('input'); // Show onboarding questions
-      }
-      
-    } catch (error) {
-      console.error('Error loading context data:', error);
-      // Set state based on mode even if loading failed
-      setFlowState(mode === 'update' ? 'viewing' : 'input');
-    }
-  };
-
-  /**
-   * Handle answer change for text questions
-   */
-  const handleAnswerChange = (key, value) => {
-    setAnswers(prev => ({ ...prev, [key]: value }));
-  };
-
-  /**
-   * Handle AI Helper click
-   */
-  const handleAIHelperClick = (question) => {
-    setAiHelperQuestion(question);
-    setAiHelperActive(true);
-  };
-
-  /**
-   * Handle AI Helper completion
-   */
-  const handleAIHelperComplete = (aiResponse) => {
-    if (!aiHelperQuestion) return;
-    
-    // For Q4 (blind spots), AI response is suggestions, not an answer
-    if (aiHelperQuestion.key === 'blindSpots') {
-      // Parse AI response into blind spot suggestions
-      try {
-        const suggestions = parseBlindSpotSuggestions(aiResponse);
-        
-        // Auto-validate all suggestions (user already reviewed them in AI screen)
-        const validated = suggestions.map(s => ({ ...s, validated: true }));
-        
-        setBlindSpotSuggestions(validated);
-        setAnswers(prev => ({ ...prev, blindSpotsValidated: validated }));
-        
-        console.log('=== BLIND SPOTS AUTO-VALIDATED ===');
-        console.log('Validated suggestions:', validated);
-        
-        // Auto-submit after AI fills blind spots
-        // IMPORTANT: Pass validated directly to avoid state timing issues
-        setTimeout(() => handleSubmit(validated), 500);
-        
-      } catch (error) {
-        console.error('Error parsing blind spot suggestions:', error);
-        // Fallback: treat as text
-        const fallback = [{
-          name: 'AI-Suggested Superpower',
-          evidence: aiResponse,
-          whyItMatters: 'Needs validation',
-          validated: true
-        }];
-        setBlindSpotSuggestions(fallback);
-        setAnswers(prev => ({ ...prev, blindSpotsValidated: fallback }));
-        setTimeout(() => handleSubmit(fallback), 500);
-      }
-    } else {
-      // For Q1-Q3, set the answer directly
-      setAnswers(prev => ({ ...prev, [aiHelperQuestion.key]: aiResponse }));
-      
-      // AUTO-ADVANCE: Move to next question after AI fills answer
-      const nextIndex = currentQuestionIndex + 1;
-      if (nextIndex < INTERVIEW_QUESTIONS.length) {
-        setCurrentQuestionIndex(nextIndex);
-        
-        // Special: Trigger blind spot intro when entering Q4
-        const nextQuestion = INTERVIEW_QUESTIONS[nextIndex];
-        if (nextQuestion.type === 'intro') {
-          // Will auto-advance through intro to AI generation
-        }
-      }
-    }
-    
-    setAiHelperActive(false);
-    setAiHelperQuestion(null);
-  };
-
-  /**
-   * Parse AI response into blind spot suggestions
-   * Handles both markdown (**Name**) and plain text formats
-   */
-  const parseBlindSpotSuggestions = (aiResponse) => {
-    console.log('=== PARSING BLIND SPOTS ===');
-    console.log('Input:', aiResponse.substring(0, 200));
-    
-    const suggestions = [];
-    
-    // Method 1: Try splitting by double newlines (plain text format)
-    // Format: "Name\nEvidence: ...\nWhy it matters: ...\n\nNext Name..."
-    const blocks = aiResponse.split(/\n\s*\n/).filter(text => text.trim());
-    
-    console.log('Split into blocks:', blocks.length);
-    
-    for (const block of blocks) {
-      const lines = block.trim().split('\n');
-      
-      // First line is the name (skip if it starts with Evidence: or Why)
-      let name = lines[0]?.trim();
-      if (!name || name.startsWith('Evidence:') || name.startsWith('Why')) {
-        console.log('Skipping invalid block:', block.substring(0, 50));
-        continue;
-      }
-      
-      // Remove markdown bold if present
-      name = name.replace(/^\*\*(.+)\*\*$/, '$1').trim();
-      
-      // Extract Evidence and Why it matters
-      const fullText = block;
-      
-      // More flexible regex - case insensitive, handles variations
-      const evidenceMatch = fullText.match(/Evidence:\s*(.+?)(?=\n(?:Why it matters|Why It Matters|$))/si);
-      const whyMatch = fullText.match(/Why (?:it matters|It Matters):\s*(.+?)$/si);
-      
-      if (evidenceMatch && whyMatch) {
-        suggestions.push({
-          name: name,
-          evidence: evidenceMatch[1].trim(),
-          whyItMatters: whyMatch[1].trim(),
-          validated: false
-        });
-        console.log('✅ Parsed:', name);
-      } else {
-        console.log('⚠️ Missing evidence/why for:', name);
-        console.log('Evidence match:', !!evidenceMatch);
-        console.log('Why match:', !!whyMatch);
-      }
-    }
-    
-    // Fallback: If still no suggestions, wrap entire response
-    if (suggestions.length === 0) {
-      console.log('❌ Parsing failed, using fallback');
-      suggestions.push({
-        name: 'Review AI Suggestions',
-        evidence: aiResponse,
-        whyItMatters: 'Please review and edit',
-        validated: false
-      });
-    }
-    
-    console.log('=== PARSE COMPLETE ===');
-    console.log('Total parsed:', suggestions.length);
-    console.log('Names:', suggestions.map(s => s.name));
-    
-    return suggestions;
-  };
-
-  /**
-   * Handle Next button
-   */
-  const handleNext = async () => {
-    const currentQuestion = INTERVIEW_QUESTIONS[currentQuestionIndex];
-    const currentAnswer = answers[currentQuestion.key];
-    
-    // Special: Intro screen triggers AI immediately
-    if (currentQuestion.type === 'intro') {
-      // Trigger blind spot generation immediately (don't advance yet)
-      await generateBlindSpotSuggestions();
-      return;
-    }
-    
-    // Validation for text input questions
-    if (currentQuestion.type !== 'validation' && currentQuestion.type !== 'intro' && !currentAnswer?.trim()) {
-      alert('Please answer the question before continuing.');
-      return;
-    }
-    
-    // Special handling for Q4 (blind spots validation)
-    if (currentQuestion.key === 'blindSpots' && currentQuestion.type === 'validation') {
-      // Check if at least one blind spot is validated
-      const validatedSpots = blindSpotSuggestions.filter(s => s.validated);
-      if (validatedSpots.length === 0 && blindSpotSuggestions.length > 0) {
-        alert('Please check at least one blind spot superpower that resonates.');
-        return;
-      }
-      setAnswers(prev => ({ ...prev, blindSpotsValidated: validatedSpots }));
-      
-      // Submit after validation
-      await handleSubmit();
-      return;
-    }
-    
-    // Move to next question
-    if (currentQuestionIndex < INTERVIEW_QUESTIONS.length - 1) {
-      setCurrentQuestionIndex(prev => prev + 1);
-    } else {
-      await handleSubmit();
-    }
-  };
-
-  /**
-   * Generate blind spot suggestions using AI (for Q4)
-   */
-  const generateBlindSpotSuggestions = async () => {
-    console.log('=== GENERATING BLIND SPOT SUGGESTIONS ===');
-    
-    // Automatically trigger AI helper for blind spots
-    const q4 = INTERVIEW_QUESTIONS.find(q => q.key === 'blindSpots');
-    if (q4) {
-      setAiHelperQuestion(q4);
-      setAiHelperActive(true);
-    }
-  };
-
-  /**
-   * Handle Previous button
-   */
-  const handlePrevious = () => {
-    if (currentQuestionIndex > 0) {
-      setCurrentQuestionIndex(prev => prev - 1);
-    }
-  };
-
-  /**
-   * Handle final submit
-   * @param {Array} blindSpotsOverride - Optional: Pass blind spots directly to avoid state timing issues
-   */
-  const handleSubmit = async (blindSpotsOverride = null) => {
-    setFlowState('processing');
-    setLoadingMessage('Analyzing your superpowers...');
-
-    try {
-      // Use override if provided, otherwise use state
-      const blindSpotsToSubmit = blindSpotsOverride || answers.blindSpotsValidated || [];
-      
-      // Submit to n8n webhook (using EXISTING webhook endpoint)
-      const payload = {
-        email: userEmail,
-        transformation: answers.transformation,
-        proof: answers.proof,
-        naturalGifts: answers.naturalGifts,
-        blindSpots: blindSpotsToSubmit,  // Use direct param if provided
-        // Context for AI analysis (will be loaded by n8n from Google Sheets if empty)
-        audience: audienceAnswer,
-        topDog: topDogName,
-        topDogDifferent: topDogDifferent,
-        buyerProfile: buyerProfileData
-      };
-
-      console.log('=== SUBMITTING SUPERPOWER DATA ===');
-      console.log('Payload:', payload);
-      console.log('blindSpots count:', blindSpotsToSubmit.length);
-
-      // Use EXISTING webhook endpoint
-      const response = await fetch(
-        'https://automation.connectingpieces.com/webhook/connect-ai-super-powers-section-save',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        }
-      );
-
-      if (response.ok) {
-        console.log('✅ SuperPower section submitted successfully');
-        
-        // Parse response to verify
-        const responseData = await response.json();
-        console.log('Response from webhook:', responseData);
-        
-        console.log('=== NAVIGATION DEBUG ===');
-        console.log('mode:', mode);
-        console.log('onComplete exists?', !!onComplete);
-        console.log('onSave exists?', !!onSave);
-        
-        // In onboarding mode, call onComplete to advance to next section
-        if (mode === 'onboarding') {
-          console.log('In onboarding mode - calling onComplete...');
-          if (onComplete) {
-            console.log('Calling onComplete() to advance to Part 4 (Voice)...');
-            onComplete();  // Simple call - parent handles the rest
-            console.log('onComplete() called - parent should navigate now');
-          } else {
-            console.error('❌ onComplete is not defined! Cannot advance.');
-            setFlowState('input');
+          } catch (e) {
+            console.error('Error parsing buyer profile:', e);
           }
         } else {
-          // Update mode - call onSave if provided
-          console.log('In update mode - checking for onSave...');
-          if (onSave) {
-            console.log('Calling onSave...');
-            onSave({ superPower: responseData });
-            console.log('onSave called');
-            setFlowState('viewing');
-          } else {
-            setFlowState('input');
+          // Try legacy Guru field
+          const guru = data.Guru || data.guru || '';
+          if (guru) {
+            setTopDogName(guru);
           }
         }
-        
-        console.log('=== NAVIGATION DEBUG END ===');
-      } else {
-        throw new Error(`Submission failed: ${response.status}`);
       }
       
+      // 3. Get super powers data
+      const superPowersResponse = await fetch(
+        `https://automation.connectingpieces.com/webhook/connect-ai-super-powers-section-data?email=${encodeURIComponent(userEmail)}`,
+        { method: 'GET' }
+      );
+      
+      if (superPowersResponse.ok) {
+        const superPowersData = await superPowersResponse.json();
+        const data = Array.isArray(superPowersData) && superPowersData.length > 0
+          ? superPowersData[0]
+          : superPowersData;
+        
+        // Check for SuperPowerJSON (new format)
+        const superPowerJSON = data.SuperPowerJSON || data.superPowerJSON || '';
+        
+        if (superPowerJSON && superPowerJSON !== 'PLACEHOLDER') {
+          try {
+            const parsed = JSON.parse(superPowerJSON);
+            
+            // Check if it has the expected structure
+            if (parsed.superPowerProfile || parsed.questions) {
+              setIsJsonFormat(true);
+              setSuperPowersData(parsed);
+              setEditedJson(parsed);
+              
+              // Pre-fill answers from questions if they exist (for Redo mode)
+              if (parsed.questions) {
+                setAnswers({
+                  transformation: parsed.questions.transformation || '',
+                  proof: parsed.questions.proof || '',
+                  naturalGifts: parsed.questions.naturalGifts || '',
+                  blindSpots: parsed.questions.blindSpots || ''
+                });
+              }
+              
+              // If we have processed superPowerProfile data, go to review
+              if (parsed.superPowerProfile && Object.keys(parsed.superPowerProfile).length > 0) {
+                setFlowState('review');
+              } else {
+                // Has questions but no processed data - start from welcome
+                const savedAI = sessionManager.getSelectedAI();
+                if (savedAI) {
+                  setSelectedAI(savedAI);
+                }
+                setFlowState('welcome');
+              }
+            } else {
+              // Invalid format - start from welcome
+              setFlowState('welcome');
+            }
+          } catch (e) {
+            console.error('Error parsing SuperPowerJSON:', e);
+            setFlowState('welcome');
+          }
+        } else {
+          // No existing data - start from welcome
+          const savedAI = sessionManager.getSelectedAI();
+          if (savedAI) {
+            setSelectedAI(savedAI);
+          }
+          setFlowState('welcome');
+        }
+      } else {
+        // Failed to load - start from welcome
+        const savedAI = sessionManager.getSelectedAI();
+        if (savedAI) {
+          setSelectedAI(savedAI);
+        }
+        setFlowState('welcome');
+      }
     } catch (error) {
-      console.error('Error submitting superpower data:', error);
-      alert('There was an error saving your answers. Please try again.');
-      setFlowState('input');
+      console.error('Error loading data:', error);
+      // On error, start from welcome
+      const savedAI = sessionManager.getSelectedAI();
+      if (savedAI) {
+        setSelectedAI(savedAI);
+      }
+      setFlowState('welcome');
     }
   };
 
-  // ===== RENDER STATES =====
+  /**
+   * HANDLE AI SELECTION (goes directly to Q1)
+   */
+  const handleAISelect = (provider) => {
+    console.log('🎯 handleAISelect called:', provider);
+    setSelectedAI(provider);
+    sessionManager.setSelectedAI(provider);
+    setFlowState('q1-preview');
+    console.log('→ Set flowState to q1-preview');
+  };
+
+  const handleManualSelect = () => {
+    console.log('📝 Manual select');
+    setSelectedAI('');
+    setFlowState('q1-preview');
+  };
 
   /**
-   * LOADING STATE
+   * QUESTION PREVIEW HANDLERS
    */
+  const handleAnswerWithAI = (questionNumber) => {
+    console.log('🤖 handleAnswerWithAI called for Q' + questionNumber);
+    setFlowState(`q${questionNumber}-popup`);
+    console.log('→ Set flowState to q' + questionNumber + '-popup');
+  };
+
+  const handleFillManually = (questionNumber) => {
+    // Skip popup, go straight to paste
+    setFlowState(`q${questionNumber}-paste`);
+  };
+
+  /**
+   * POPUP HANDLERS
+   */
+  const handlePopupConfirm = async (questionNumber) => {
+    try {
+      // Get the prompt
+      const section = getSection(questionNumber);
+      const variables = getVariables(questionNumber);
+      const prompt = getPrompt(section, selectedAI, variables);
+      
+      console.log('📋 Copying prompt to clipboard...', prompt.substring(0, 100));
+      
+      // Copy to clipboard
+      try {
+        await navigator.clipboard.writeText(prompt);
+        console.log('✅ Prompt copied successfully');
+      } catch (clipboardError) {
+        console.error('❌ Clipboard error:', clipboardError);
+        // Fallback: create temporary textarea
+        const textArea = document.createElement('textarea');
+        textArea.value = prompt;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+        console.log('✅ Prompt copied using fallback method');
+      }
+      
+      // Check if we should open window (only Q1 first time)
+      const shouldOpen = sessionManager.shouldOpenWindow(selectedAI, section);
+      console.log('🪟 Should open window?', shouldOpen, 'AI:', selectedAI, 'Section:', section);
+      
+      if (shouldOpen && selectedAI && selectedAI !== 'other') {
+        const url = AI_PROVIDER_URLS[selectedAI];
+        console.log('🔗 Opening URL:', url);
+        if (url) {
+          const newWindow = window.open(url, '_blank');
+          if (newWindow) {
+            console.log('✅ Window opened successfully');
+            sessionManager.setWindowState(true, selectedAI, section);
+          } else {
+            console.warn('⚠️ Window blocked by popup blocker');
+          }
+        }
+      } else {
+        console.log('ℹ️ Not opening window (already opened or other AI)');
+      }
+      
+      // Go to paste screen
+      setFlowState(`q${questionNumber}-paste`);
+    } catch (error) {
+      console.error('❌ Error in handlePopupConfirm:', error);
+      // Still go to paste screen even if there was an error
+      setFlowState(`q${questionNumber}-paste`);
+    }
+  };
+
+  const handlePopupCancel = (questionNumber) => {
+    // User cancelled, back to preview
+    setFlowState(`q${questionNumber}-preview`);
+  };
+
+  /**
+   * HANDLE PASTE SUBMIT (validate answer and move to next question)
+   */
+  const handlePasteSubmit = (questionNumber) => {
+    // Validate answer exists
+    const answerKeys = {
+      1: 'transformation',
+      2: 'proof',
+      3: 'naturalGifts',
+      4: 'blindSpots'
+    };
+    
+    const key = answerKeys[questionNumber];
+    if (!answers[key]?.trim()) {
+      alert('Please paste your answer before continuing.');
+      return;
+    }
+    
+    // Go to next question or submit
+    if (questionNumber < 4) {
+      setFlowState(`q${questionNumber + 1}-preview`);
+    } else {
+      // Last question - submit all
+      handleFinalSubmit();
+    }
+  };
+
+  /**
+   * FINAL SUBMISSION
+   */
+  const handleFinalSubmit = async () => {
+    console.log('📤 handleFinalSubmit called');
+    console.log('📧 Email:', userEmail);
+    console.log('📝 Answers:', answers);
+    
+    setFlowState('processing');
+    
+    try {
+      // Build the complete structure to send
+      const superPowerJSON = {
+        sectionId: 'superPowers',
+        version: '2.0',
+        generatedAt: new Date().toISOString(),
+        source: 'ai-assisted',
+        aiProvider: selectedAI,
+        sessionId: sessionManager.getSessionId(),
+        questions: {
+          transformation: answers.transformation,
+          proof: answers.proof,
+          naturalGifts: answers.naturalGifts,
+          blindSpots: answers.blindSpots
+        },
+        superPowerProfile: {} // Will be filled by n8n
+      };
+      
+      const webhookUrl = mode === 'update'
+        ? 'https://automation.connectingpieces.com/webhook/connect-ai-super-powers-section-save'
+        : 'https://automation.connectingpieces.com/webhook/connect-ai-super-powers-section-save';
+      
+      console.log('🌐 Webhook URL:', webhookUrl);
+      console.log('📦 Payload:', {
+        email: userEmail,
+        firstName: userFirstName,
+        mode: mode,
+        superPowerJSON: superPowerJSON,
+        superPower: answers
+      });
+      
+      const response = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: userEmail,
+          firstName: userFirstName,
+          mode: mode,
+          superPowerJSON: JSON.stringify(superPowerJSON),
+          // Legacy support
+          superPower: JSON.stringify(answers)
+        })
+      });
+      
+      console.log('📥 Response status:', response.status, response.statusText);
+      
+      if (response.ok) {
+        const result = await response.json();
+        console.log('✅ Response received:', result);
+        
+        // Parse the returned SuperPowerJSON
+        if (result.SuperPowerJSON) {
+          try {
+            const parsed = JSON.parse(result.SuperPowerJSON);
+            console.log('📊 Parsed SuperPowerJSON:', parsed);
+            setSuperPowersData(parsed);
+            setEditedJson(parsed);
+            setIsJsonFormat(true);
+          } catch (e) {
+            console.error('❌ Error parsing returned JSON:', e);
+          }
+        } else {
+          console.warn('⚠️ No SuperPowerJSON in response');
+        }
+        
+        if (mode === 'update') {
+          // Update mode - go back to review
+          console.log('🔄 Update mode - returning to review');
+          setFlowState('review');
+          if (onSave) {
+            onSave({
+              sectionId: 'superPowers',
+              data: result
+            });
+          }
+        } else {
+          // Onboarding mode - call onComplete
+          console.log('✅ Onboarding mode - calling onComplete');
+          if (onComplete) {
+            onComplete({
+              sectionId: 'superPowers',
+              data: result
+            });
+          }
+        }
+      } else {
+        console.error('❌ Response not OK:', response.status, response.statusText);
+        const errorText = await response.text();
+        console.error('❌ Error response:', errorText);
+        throw new Error('Failed to save - status: ' + response.status);
+      }
+    } catch (error) {
+      console.error('❌ Error saving:', error);
+      alert('Failed to save. Please try again.');
+      setFlowState('q4-paste');
+    }
+  };
+
+  /**
+   * HANDLE UPDATE (for editing existing JSON)
+   */
+  const handleUpdate = async () => {
+    if (mode !== 'update') return;
+
+    if (isEditMode && isJsonFormat) {
+      // Saving edited JSON
+      setFlowState('loading');
+      
+      try {
+        const response = await fetch(
+          'https://automation.connectingpieces.com/webhook/connect-ai-super-powers-section-update',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: userEmail,
+              firstName: userFirstName,
+              mode: mode,
+              superPowerJSON: JSON.stringify(editedJson),
+              superPower: JSON.stringify(editedJson.questions || {}) // Legacy
+            })
+          }
+        );
+
+        if (response.ok) {
+          setSuperPowersData(editedJson);
+          setIsEditMode(false);
+          setFlowState('review');
+          if (onSave) {
+            onSave({
+              sectionId: 'superPowers',
+              data: editedJson
+            });
+          }
+        } else {
+          throw new Error('Failed to save');
+        }
+      } catch (error) {
+        console.error('Error updating super powers:', error);
+        alert('An error occurred. Please try again.');
+        setFlowState('review');
+      }
+    }
+  };
+
+  /**
+   * HANDLE REDO (go back to Q1 with existing answers)
+   */
+  const handleRedo = () => {
+    // Reset AI selection so user can choose again
+    setSelectedAI('');
+    sessionManager.setSelectedAI(null);
+    
+    // Answers are already populated from loadData
+    // Just go back to welcome
+    setFlowState('welcome');
+  };
+
+  /**
+   * HELPER FUNCTIONS
+   */
+  const getSection = (questionNumber) => {
+    const sections = {
+      1: 'superPower.transformation',
+      2: 'superPower.proof',
+      3: 'superPower.naturalGifts',
+      4: 'superPower.blindSpots'
+    };
+    return sections[questionNumber];
+  };
+  
+  const getVariables = (questionNumber) => {
+    const base = {
+      audienceAnswer: audienceAnswer,
+      topDogName: topDogName
+    };
+    
+    // For Q4 (blind spots), include previous answers
+    if (questionNumber === 4) {
+      return {
+        ...base,
+        transformationAnswer: answers.transformation,
+        proofAnswer: answers.proof,
+        giftsAnswer: answers.naturalGifts
+      };
+    }
+    
+    return base;
+  };
+
+  /**
+   * RENDER STATES
+   */
+
+  // Loading
   if (flowState === 'loading') {
     return <LoadingScreen message={loadingMessage} logoUrl={logoUrl} />;
   }
 
-  /**
-   * AI HELPER STATE
-   */
-  if (aiHelperActive && aiHelperQuestion) {
-    const section = aiHelperQuestion.aiHelperKey;
-    
-    // Build context variables for AI
-    const aiContext = {
-      audienceAnswer,
-      topDogName,
-      topDogDifferent,
-      transformationAnswer: answers.transformation,
-      proofAnswer: answers.proof,
-      giftsAnswer: answers.naturalGifts
-    };
-    
-    return (
-      <AISelectionScreen
-        section={section}
-        sectionTitle="Part 3: Superpowers"
-        {...aiContext}
-        onComplete={handleAIHelperComplete}
-        onSkip={() => {
-          setAiHelperActive(false);
-          setAiHelperQuestion(null);
-        }}
-        logoUrl={logoUrl}
-      />
-    );
-  }
-
-  /**
-   * PROCESSING STATE
-   */
+  // Processing
   if (flowState === 'processing') {
     return (
       <AIProcessingScreen
-        message={loadingMessage}
+        message="Connect AI is analyzing your superpowers..."
+        submessage="This may take 30-60 seconds"
         logoUrl={logoUrl}
       />
     );
   }
 
-  /**
-   * VIEWING STATE (Update Mode - View/Edit)
-   */
-  if (flowState === 'viewing' && mode === 'update') {
-    const isJsonFormat = existingSuperPower && typeof existingSuperPower === 'object';
-    
+  // Welcome (AI Selection) - MATCHES BUYERPROFILE EXACTLY
+  if (flowState === 'welcome') {
     return (
       <SectionLayout
-        title="SuperPower Profile"
-        description="View and edit your SuperPower profile"
+        title="Part 3: Your Superpowers"
+        description="Discover what makes you uniquely valuable to your audience"
+        progress={progress}
+        logoUrl={logoUrl}
+        showBackButton={showBackButton}
+        onBack={onBack}
+      >
+        <div style={{ display: 'flex', gap: '32px', maxWidth: '1600px', margin: '0 auto' }}>
+          {/* Video Left */}
+          <div style={{ flex: '0 0 45%' }}>
+            <iframe
+              src="https://player.vimeo.com/video/987073150"
+              width="100%"
+              height="400"
+              frameBorder="0"
+              allow="autoplay; fullscreen; picture-in-picture"
+              style={{ borderRadius: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
+            />
+          </div>
+          
+          {/* AI Selection Right */}
+          <div style={{ flex: 1 }}>
+            <div style={{ background: '#f8f9fd', borderRadius: '12px', padding: '24px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+                <span style={{ fontSize: '32px' }}>🎥</span>
+                <h3 style={{ fontSize: '18px', fontWeight: 600, color: '#1a1a2e', margin: 0 }}>
+                  Let's use your AI to build this
+                </h3>
+              </div>
+              
+              <p style={{ color: '#667eea', fontSize: '14px', fontWeight: 500, marginBottom: '16px' }}>
+                Watch the short video first — to see exactly how this works!
+              </p>
+              
+              <div style={{ background: 'white', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
+                <p style={{ fontSize: '14px', fontWeight: 600, color: '#2d2d44', marginBottom: '12px' }}>
+                  Here's the simple process:
+                </p>
+                <ol style={{ fontSize: '14px', color: '#6b6b7e', lineHeight: '1.8', paddingLeft: '20px', margin: 0 }}>
+                  <li>Choose your AI below (ChatGPT, Claude, Gemini, or Other)</li>
+                  <li>We'll copy a smart prompt to your clipboard and open your AI</li>
+                  <li>Simply paste (Ctrl+V or Cmd+V) and press Enter</li>
+                  <li>Copy your AI's response and paste it back here</li>
+                  <li>Edit if needed, then save!</li>
+                </ol>
+              </div>
+              
+              <div style={{ background: '#fff9e6', padding: '12px', borderRadius: '8px', display: 'flex', alignItems: 'flex-start', gap: '8px', marginBottom: '20px' }}>
+                <span style={{ fontSize: '16px' }}>💡</span>
+                <p style={{ fontSize: '13px', color: '#856404', margin: 0, lineHeight: '1.5' }}>
+                  Your AI already knows you from past conversations, so answers will be personalized!
+                </p>
+              </div>
+              
+              <p style={{ fontSize: '15px', fontWeight: 600, color: '#2d2d44', marginBottom: '12px' }}>
+                Choose Your AI:
+              </p>
+              
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+                {['chatgpt', 'claude', 'gemini', 'other'].map(provider => (
+                  <AIButton key={provider} provider={provider} onClick={() => handleAISelect(provider)} />
+                ))}
+              </div>
+              
+              <div style={{ textAlign: 'center', marginTop: '16px' }}>
+                <button
+                  onClick={handleManualSelect}
+                  style={{ background: 'transparent', border: 'none', color: '#667eea', fontSize: '14px', fontWeight: 500, cursor: 'pointer', textDecoration: 'underline' }}
+                >
+                  No thanks, I'll fill this out manually
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </SectionLayout>
+    );
+  }
+
+  // Q1 Preview
+  if (flowState === 'q1-preview') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <QuestionPreview
+          questionNumber={1}
+          totalQuestions={4}
+          question="If someone worked with you for 6 months, what would be different about them?"
+          example="They'd go from feeling scattered and overwhelmed to having crystal-clear positioning and a sustainable system. They'd show up with confidence, stop second-guessing, and finally feel proud saying 'This is my business, and it's working.'"
+          aiProvider={selectedAI}
+          onAnswerWithAI={() => handleAnswerWithAI(1)}
+          onFillManually={() => handleFillManually(1)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q1 Popup
+  if (flowState === 'q1-popup') {
+    return (
+      <>
+        <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+          <div style={{ minHeight: '400px' }} />
+        </SectionLayout>
+        <AIPromptPopup
+          isOpen={true}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          onConfirm={() => handlePopupConfirm(1)}
+          onCancel={() => handlePopupCancel(1)}
+        />
+      </>
+    );
+  }
+
+  // Q1 Paste
+  if (flowState === 'q1-paste') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <PasteScreen
+          questionNumber={1}
+          totalQuestions={4}
+          question="If someone worked with you for 6 months, what would be different about them?"
+          section="superPower.transformation"
+          variables={getVariables(1)}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          field1Label="Your Answer"
+          field1Placeholder="Describe the transformation you create..."
+          value1={answers.transformation}
+          onChange1={(val) => setAnswers(prev => ({ ...prev, transformation: val }))}
+          onSubmit={() => handlePasteSubmit(1)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q2 Preview
+  if (flowState === 'q2-preview') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <QuestionPreview
+          questionNumber={2}
+          totalQuestions={4}
+          question="Think of your proudest client transformation. What did YOU specifically do or bring that made the difference?"
+          example="I helped a coach see that her 'scattered' energy wasn't a flaw—it was her superpower of seeing connections others miss. I asked 'What if the thing you're trying to fix is actually your biggest asset?' That one reframe unlocked everything."
+          aiProvider={selectedAI}
+          onAnswerWithAI={() => handleAnswerWithAI(2)}
+          onFillManually={() => handleFillManually(2)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q2 Popup
+  if (flowState === 'q2-popup') {
+    return (
+      <>
+        <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+          <div style={{ minHeight: '400px' }} />
+        </SectionLayout>
+        <AIPromptPopup
+          isOpen={true}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          onConfirm={() => handlePopupConfirm(2)}
+          onCancel={() => handlePopupCancel(2)}
+        />
+      </>
+    );
+  }
+
+  // Q2 Paste
+  if (flowState === 'q2-paste') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <PasteScreen
+          questionNumber={2}
+          totalQuestions={4}
+          question="Think of your proudest client transformation"
+          section="superPower.proof"
+          variables={getVariables(2)}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          field1Label="Your Answer"
+          field1Placeholder="Share the story and what you specifically did..."
+          value1={answers.proof}
+          onChange1={(val) => setAnswers(prev => ({ ...prev, proof: val }))}
+          onSubmit={() => handlePasteSubmit(2)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q3 Preview
+  if (flowState === 'q3-preview') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <QuestionPreview
+          questionNumber={3}
+          totalQuestions={4}
+          question="What comes naturally to you that others seem to struggle with?"
+          example="Making complex positioning concepts simple. People always tell me 'You explained in 5 minutes what I've been trying to understand for months.' I can see the core pattern in someone's scattered ideas and reflect it back in a way that makes everything click."
+          aiProvider={selectedAI}
+          onAnswerWithAI={() => handleAnswerWithAI(3)}
+          onFillManually={() => handleFillManually(3)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q3 Popup
+  if (flowState === 'q3-popup') {
+    return (
+      <>
+        <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+          <div style={{ minHeight: '400px' }} />
+        </SectionLayout>
+        <AIPromptPopup
+          isOpen={true}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          onConfirm={() => handlePopupConfirm(3)}
+          onCancel={() => handlePopupCancel(3)}
+        />
+      </>
+    );
+  }
+
+  // Q3 Paste
+  if (flowState === 'q3-paste') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <PasteScreen
+          questionNumber={3}
+          totalQuestions={4}
+          question="What comes naturally to you that others seem to struggle with?"
+          section="superPower.naturalGifts"
+          variables={getVariables(3)}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          field1Label="Your Answer"
+          field1Placeholder="Describe what feels effortless to you..."
+          value1={answers.naturalGifts}
+          onChange1={(val) => setAnswers(prev => ({ ...prev, naturalGifts: val }))}
+          onSubmit={() => handlePasteSubmit(3)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q4 Preview
+  if (flowState === 'q4-preview') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <QuestionPreview
+          questionNumber={4}
+          totalQuestions={4}
+          question="What blind spot superpowers might you have?"
+          example="Gifts you're exceptional at but might not recognize as unique—things that feel obvious or effortless to you but are rare to others."
+          aiProvider={selectedAI}
+          onAnswerWithAI={() => handleAnswerWithAI(4)}
+          onFillManually={() => handleFillManually(4)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Q4 Popup
+  if (flowState === 'q4-popup') {
+    return (
+      <>
+        <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+          <div style={{ minHeight: '400px' }} />
+        </SectionLayout>
+        <AIPromptPopup
+          isOpen={true}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          onConfirm={() => handlePopupConfirm(4)}
+          onCancel={() => handlePopupCancel(4)}
+        />
+      </>
+    );
+  }
+
+  // Q4 Paste
+  if (flowState === 'q4-paste') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <PasteScreen
+          questionNumber={4}
+          totalQuestions={4}
+          question="What blind spot superpowers might you have?"
+          section="superPower.blindSpots"
+          variables={getVariables(4)}
+          aiProvider={selectedAI}
+          isMultiField={false}
+          field1Label="Your Answer"
+          field1Placeholder="Paste your AI response or type your answer..."
+          value1={answers.blindSpots}
+          onChange1={(val) => setAnswers(prev => ({ ...prev, blindSpots: val }))}
+          onSubmit={() => handlePasteSubmit(4)}
+        />
+      </SectionLayout>
+    );
+  }
+
+  // Review mode for update
+  if (flowState === 'review' && mode === 'update') {
+    return (
+      <SectionLayout
+        title="Part 3: Your Superpowers"
+        description="Review and update your superpower profile"
         progress={null}
         logoUrl={logoUrl}
       >
-        <div style={{ maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
-          <div className="section-container" style={{ maxWidth: '100%' }}>
-          {/* Header with Close and Edit/Save buttons */}
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center',
-            marginBottom: '30px',
-            paddingBottom: '20px',
-            borderBottom: '2px solid #e5e7f5'
-          }}>
-            <h2 style={{ margin: 0, color: '#1a1a2e' }}>Your SuperPower Profile</h2>
-            <div style={{ display: 'flex', gap: '12px' }}>
-              {/* Close Button */}
+        {/* Action Buttons */}
+        <div style={{ marginBottom: '20px', display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+          {!isEditMode ? (
+            <>
               <button
                 onClick={() => {
-                  if (onSave) onSave(); // Navigate back to profile
+                  if (!isJsonFormat) {
+                    alert('Cannot edit legacy format. Please use "Redo from Start" to regenerate.');
+                    return;
+                  }
+                  setIsEditMode(true);
                 }}
                 style={{
-                  padding: '12px 20px',
-                  background: '#e5e7f5',
-                  color: '#4a4a5e',
+                  padding: '10px 20px',
+                  background: '#667eea',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: isJsonFormat ? 'pointer' : 'not-allowed',
+                  fontWeight: 600,
+                  fontSize: '14px',
+                  opacity: isJsonFormat ? 1 : 0.6
+                }}
+                disabled={!isJsonFormat}
+              >
+                ✏️ Edit
+              </button>
+              <button
+                onClick={handleRedo}
+                style={{
+                  padding: '10px 20px',
+                  background: 'white',
+                  color: '#667eea',
+                  border: '2px solid #667eea',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                🔄 Redo from Start
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => {
+                  setIsEditMode(false);
+                  setEditedJson(superPowersData);
+                }}
+                style={{
+                  padding: '10px 20px',
+                  background: 'white',
+                  color: '#667eea',
+                  border: '2px solid #667eea',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleUpdate}
+                style={{
+                  padding: '10px 20px',
+                  background: '#10b981',
+                  color: 'white',
                   border: 'none',
                   borderRadius: '8px',
                   cursor: 'pointer',
@@ -698,926 +973,269 @@ export default function SuperPowerSection({
                   fontSize: '14px'
                 }}
               >
-                ← Back to Profile
+                💾 Save Changes
               </button>
-              
-              {/* Edit/Save Buttons */}
-              {!isEditMode ? (
-                <button
-                  onClick={() => setIsEditMode(true)}
-                  style={{
-                    padding: '12px 24px',
-                    background: '#667eea',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: '14px'
-                  }}
-                >
-                  ✏️ Edit
-                </button>
-              ) : (
-                <>
-                  <button
-                    onClick={() => {
-                      setIsEditMode(false);
-                      setEditedJson(existingSuperPower); // Reset to original
-                    }}
-                    style={{
-                      padding: '12px 24px',
-                      background: '#6b7280',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      fontWeight: 600,
-                      fontSize: '14px'
-                    }}
-                  >
-                    ❌ Cancel
-                  </button>
-                  <button
-                    onClick={async () => {
-                      try {
-                        // Check if legacy format
-                        if (!isJsonFormat) {
-                          alert('Cannot save legacy format. Please re-run the SuperPower onboarding to generate a new JSON profile, then you can edit it.');
-                          return;
-                        }
-                        
-                        // editedJson is now the actual object from JsonFieldEditor
-                        const updated = editedJson;
-                        
-                        // Save to Google Sheets via webhook
-                        const response = await fetch(
-                          'https://automation.connectingpieces.com/webhook/update-superpower-profile',
-                          {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              email: userEmail,
-                              superPowerProfile: updated
-                            })
-                          }
-                        );
-
-                        if (response.ok) {
-                          setExistingSuperPower(updated);
-                          setIsEditMode(false);
-                          alert('SuperPower profile updated successfully!');
-                        } else {
-                          throw new Error('Failed to save');
-                        }
-                      } catch (err) {
-                        alert('Save failed: ' + err.message);
-                      }
-                    }}
-                    style={{
-                      padding: '12px 24px',
-                      background: !isJsonFormat ? '#9ca3af' : '#10b981',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '8px',
-                      cursor: !isJsonFormat ? 'not-allowed' : 'pointer',
-                      fontWeight: 600,
-                      fontSize: '14px',
-                      opacity: !isJsonFormat ? 0.6 : 1
-                    }}
-                    disabled={!isJsonFormat}
-                  >
-                    💾 Save Changes
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {!existingSuperPower ? (
-            /* No profile found */
-            <div style={{ 
-              textAlign: 'center', 
-              padding: '60px 20px',
-              background: '#f8f9fd',
-              borderRadius: '12px'
-            }}>
-              <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔍</div>
-              <h3 style={{ color: '#1a1a2e', marginBottom: '12px' }}>No SuperPower Profile Found</h3>
-              <p style={{ color: '#6b6b7e' }}>Complete the onboarding to generate your profile.</p>
-            </div>
-          ) : isEditMode ? (
-            /* EDIT MODE: Dynamic Form Editor or Legacy Text Editor */
-            <div>
-              {isJsonFormat ? (
-                // JSON Format - Use dynamic form
-                <>
-                  <div style={{ 
-                    marginBottom: '20px', 
-                    padding: '16px',
-                    background: '#f0f7ff',
-                    border: '1px solid #bfdbfe',
-                    borderRadius: '8px',
-                    color: '#1e40af',
-                    fontSize: '14px'
-                  }}>
-                    💡 <strong>Edit your profile below.</strong> All fields auto-size as you type. Changes are saved when you click "Save Changes" above.
-                  </div>
-                  <JsonFieldEditor 
-                    data={editedJson}
-                    onChange={(updated) => setEditedJson(updated)}
-                  />
-                </>
-              ) : (
-                // Legacy Plain Text Format - Simple textarea
-                <>
-                  <div style={{ 
-                    marginBottom: '20px', 
-                    padding: '16px',
-                    background: '#fef3c7',
-                    border: '1px solid #fbbf24',
-                    borderRadius: '8px',
-                    color: '#92400e',
-                    fontSize: '14px',
-                    lineHeight: '1.6'
-                  }}>
-                    ⚠️ <strong>Legacy Format Detected.</strong><br/><br/>
-                    This profile was created before the JSON format update. You can view it below, but cannot save edits.<br/><br/>
-                    <strong>To enable editing:</strong> Please re-run the SuperPower onboarding section to generate a new JSON-formatted profile. 
-                    The new format provides a much better editing experience with individual fields instead of one large text block.
-                  </div>
-                  <textarea
-                    value={editedJson}
-                    readOnly
-                    style={{
-                      width: '100%',
-                      minHeight: '600px',
-                      padding: '16px',
-                      fontFamily: 'monospace',
-                      fontSize: '13px',
-                      lineHeight: '1.6',
-                      border: '2px solid #e5e7f5',
-                      borderRadius: '8px',
-                      resize: 'vertical',
-                      background: '#f8f9fd',
-                      cursor: 'not-allowed',
-                      opacity: 0.7
-                    }}
-                  />
-                </>
-              )}
-            </div>
-          ) : isJsonFormat ? (
-            /* VIEW MODE: Formatted JSON Display */
-            <div>
-              {/* Core Superpower */}
-              <Section title="🎯 Core Superpower">
-                <Field label="Name" value={existingSuperPower.coreSuperpower?.name} bold />
-                <Field label="Description" value={existingSuperPower.coreSuperpower?.description} />
-                <Field label="Pain It Solves" value={existingSuperPower.coreSuperpower?.buyerPainItSolves} />
-                <Field label="Dream It Enables" value={existingSuperPower.coreSuperpower?.buyerDreamItEnables} />
-                <Field label="vs Top Dog" value={existingSuperPower.coreSuperpower?.vsTopDog} />
-                
-                {existingSuperPower.coreSuperpower?.howToArticulate && (
-                  <>
-                    <h4 style={{ marginTop: '20px', marginBottom: '12px', color: '#1a1a2e' }}>
-                      How to Articulate
-                    </h4>
-                    <Field label="Elevator Pitch" value={existingSuperPower.coreSuperpower.howToArticulate.elevator} />
-                    <Field label="Sales Call" value={existingSuperPower.coreSuperpower.howToArticulate.salesCall} />
-                    <Field label="Content Hook" value={existingSuperPower.coreSuperpower.howToArticulate.contentHook} />
-                  </>
-                )}
-              </Section>
-
-              {/* Supporting Superpowers */}
-              {existingSuperPower.supportingSuperpowers && existingSuperPower.supportingSuperpowers.length > 0 && (
-                <Section title="💪 Supporting Superpowers">
-                  {existingSuperPower.supportingSuperpowers.map((sp, idx) => (
-                    <div key={idx} style={{ 
-                      padding: '16px', 
-                      background: '#f8f9fd', 
-                      borderRadius: '8px',
-                      marginBottom: '12px'
-                    }}>
-                      <h4 style={{ margin: '0 0 8px 0', color: '#667eea' }}>{sp.name}</h4>
-                      <Field label="Description" value={sp.description} />
-                      <Field label="Buyer Alignment" value={sp.buyerAlignment} />
-                      <Field label="Content Angle" value={sp.contentAngle} />
-                    </div>
-                  ))}
-                </Section>
-              )}
-
-              {/* Content Bridges */}
-              {existingSuperPower.contentBridges && (
-                <Section title="🌉 Content Bridges">
-                  <Field label="Who You Serve" value={existingSuperPower.contentBridges.whoYouServe} />
-                  <Field label="Core Pain" value={existingSuperPower.contentBridges.corePain} />
-                  <Field label="Core Desire" value={existingSuperPower.contentBridges.coreDesire} />
-                  <Field label="Your Solution" value={existingSuperPower.contentBridges.yourSolution} />
-                  <Field label="Unique Angle" value={existingSuperPower.contentBridges.uniqueAngle} />
-                  <Field label="Transformation Promise" value={existingSuperPower.contentBridges.transformationPromise} />
-                  
-                  {existingSuperPower.contentBridges.proofPoints && (
-                    <>
-                      <h4 style={{ marginTop: '16px', marginBottom: '8px' }}>Proof Points:</h4>
-                      <ul style={{ margin: 0, paddingLeft: '20px' }}>
-                        {existingSuperPower.contentBridges.proofPoints.map((point, idx) => (
-                          <li key={idx} style={{ marginBottom: '8px', color: '#4a4a5e' }}>{point}</li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </Section>
-              )}
-
-              {/* Positioning Angles */}
-              {existingSuperPower.positioningAngles && existingSuperPower.positioningAngles.length > 0 && (
-                <Section title="📐 Positioning Angles">
-                  <ul style={{ margin: 0, paddingLeft: '20px' }}>
-                    {existingSuperPower.positioningAngles.map((angle, idx) => (
-                      <li key={idx} style={{ 
-                        marginBottom: '12px', 
-                        color: '#4a4a5e',
-                        fontSize: '15px',
-                        fontWeight: 500
-                      }}>
-                        {angle}
-                      </li>
-                    ))}
-                  </ul>
-                </Section>
-              )}
-
-              {/* Offer Foundation */}
-              {existingSuperPower.offerFoundation && (
-                <Section title="🏗️ Offer Foundation">
-                  <Field label="What You Deliver" value={existingSuperPower.offerFoundation.whatYouDeliver} />
-                  <Field label="How You Deliver It" value={existingSuperPower.offerFoundation.howYouDeliverIt} />
-                  <Field label="Why It Works" value={existingSuperPower.offerFoundation.whyItWorks} />
-                  <Field label="Who It's For" value={existingSuperPower.offerFoundation.whoItsFor} />
-                  <Field label="Who It's NOT For" value={existingSuperPower.offerFoundation.whoItsNOTFor} />
-                </Section>
-              )}
-
-              {/* Genius Statement */}
-              {existingSuperPower.geniusStatement && (
-                <Section title="✨ Genius Statement">
-                  <div style={{
-                    padding: '20px',
-                    background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                    color: 'white',
-                    borderRadius: '12px',
-                    fontSize: '16px',
-                    lineHeight: '1.6',
-                    fontStyle: 'italic'
-                  }}>
-                    "{existingSuperPower.geniusStatement}"
-                  </div>
-                </Section>
-              )}
-            </div>
-          ) : (
-            /* VIEW MODE: Plain Text (Legacy) */
-            <div style={{
-              background: '#f8f9fd',
-              padding: '20px',
-              borderRadius: '8px',
-              whiteSpace: 'pre-wrap',
-              fontFamily: 'monospace',
-              fontSize: '13px',
-              lineHeight: '1.6'
-            }}>
-              {existingSuperPower}
-            </div>
+            </>
           )}
         </div>
-        </div>
-      </SectionLayout>
-    );
-  }
 
-  /**
-   * INPUT STATE (Interview Questions)
-   */
-  const currentQuestion = INTERVIEW_QUESTIONS[currentQuestionIndex];
-  
-  if (!currentQuestion) {
-    return <LoadingScreen message="Loading..." logoUrl={logoUrl} />;
-  }
-
-  // Special rendering for Q4 INTRO screen
-  if (currentQuestion.type === 'intro') {
-    return (
-      <SectionLayout
-        title="Part 3. Superpowers"
-        description=""
-        progress={null}
-        logoUrl={logoUrl}
-      >
-        <div className="section-container">
-          {/* Question Header */}
-          <div style={{ marginBottom: '32px', textAlign: 'center' }}>
-            <div style={{ 
-              fontSize: '14px', 
-              fontWeight: 600, 
-              color: '#667eea',
-              marginBottom: '16px' 
-            }}>
-              Question {currentQuestion.number} of 4
-            </div>
-            <h2 style={{ 
-              fontSize: '24px', 
-              fontWeight: 600, 
-              color: '#1a1a2e',
-              marginBottom: '16px',
-              lineHeight: '1.3'
-            }}>
-              {currentQuestion.question}
-            </h2>
-            <p style={{ 
-              fontSize: '16px', 
-              color: '#6b6b7e',
-              marginBottom: '24px',
-              maxWidth: '600px',
-              margin: '0 auto 24px'
-            }}>
-              {currentQuestion.description}
-            </p>
-          </div>
-
-          {/* Info Box */}
-          <div style={{
-            background: '#f8f9fd',
-            padding: '24px',
-            borderRadius: '12px',
-            marginBottom: '32px',
-            borderLeft: '4px solid #667eea'
-          }}>
-            <h3 style={{
-              fontSize: '16px',
-              fontWeight: 600,
-              color: '#1a1a2e',
-              marginBottom: '16px'
-            }}>
-              How this works:
-            </h3>
-            <ul style={{
-              fontSize: '15px',
-              color: '#4a4a5e',
-              lineHeight: '1.8',
-              marginLeft: '20px'
-            }}>
-              {currentQuestion.subtext && currentQuestion.subtext.map((item, idx) => (
-                <li key={idx} style={{ marginBottom: '8px' }}>{item}</li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Continue Button */}
-          <div style={{ textAlign: 'center' }}>
-            <button
-              onClick={handleNext}
-              style={{
-                padding: '16px 48px',
-                borderRadius: '10px',
-                border: 'none',
-                background: 'linear-gradient(to right, #667eea 0%, #764ba2 100%)',
-                color: 'white',
-                fontSize: '16px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                boxShadow: '0 4px 14px rgba(102, 126, 234, 0.4)'
-              }}
-              onMouseOver={(e) => {
-                e.target.style.transform = 'translateY(-2px)';
-                e.target.style.boxShadow = '0 6px 20px rgba(102, 126, 234, 0.5)';
-              }}
-              onMouseOut={(e) => {
-                e.target.style.transform = 'translateY(0)';
-                e.target.style.boxShadow = '0 4px 14px rgba(102, 126, 234, 0.4)';
-              }}
-            >
-              Discover My Blind Spots →
-            </button>
-          </div>
-
-          {/* Progress Indicator */}
+        {/* Content Area */}
+        {!superPowersData || !superPowersData.superPowerProfile ? (
           <div style={{ 
-            marginTop: '32px',
-            textAlign: 'center',
-            fontSize: '14px',
-            color: '#8b8b9e'
+            textAlign: 'center', 
+            padding: '60px 20px',
+            background: '#f8f9fd',
+            borderRadius: '12px'
           }}>
-            3 of 4 questions complete
-            <div style={{ 
-              display: 'flex',
-              gap: '8px',
-              justifyContent: 'center',
-              marginTop: '12px'
-            }}>
-              {[1, 2, 3, 4].map((n) => (
-                <div
-                  key={n}
-                  style={{
-                    width: '10px',
-                    height: '10px',
-                    borderRadius: '50%',
-                    background: n <= 3 ? '#667eea' : '#e5e7f5'
-                  }}
-                />
-              ))}
-            </div>
+            <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔍</div>
+            <h3 style={{ color: '#1a1a2e', marginBottom: '12px' }}>No Superpower Profile Found</h3>
+            <p style={{ color: '#6b6b7e' }}>Complete the onboarding to discover your superpowers.</p>
           </div>
-        </div>
-      </SectionLayout>
-    );
-  }
-
-  // Special rendering for Q4 (blind spot validation)
-  if (currentQuestion.type === 'validation') {
-    return (
-      <SectionLayout
-        title="Part 3. Superpowers"
-        description=""
-        progress={null}
-        logoUrl={logoUrl}
-      >
-        <div className="section-container">
-          {/* Question Header */}
-          <div style={{ marginBottom: '24px' }}>
-            <div style={{ 
-              fontSize: '14px', 
-              fontWeight: 600, 
-              color: '#667eea',
-              marginBottom: '8px' 
-            }}>
-              Question {currentQuestion.number} of {INTERVIEW_QUESTIONS.length}
-            </div>
-            <h2 style={{ 
-              fontSize: '20px', 
-              fontWeight: 600, 
-              color: '#1a1a2e',
-              marginBottom: '12px'
-            }}>
-              {currentQuestion.question}
-            </h2>
-            <p style={{ 
-              fontSize: '15px', 
-              color: '#6b6b7e',
-              marginBottom: '16px'
-            }}>
-              {currentQuestion.description}
-            </p>
-            {currentQuestion.subtext && (
-              <ul style={{
-                fontSize: '14px',
-                color: '#8b8b9e',
-                marginLeft: '20px',
-                marginBottom: '20px'
-              }}>
-                {currentQuestion.subtext.map((item, idx) => (
-                  <li key={idx} style={{ marginBottom: '4px' }}>{item}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {/* Blind Spot Suggestions */}
-          <div style={{ marginBottom: '24px' }}>
-            {blindSpotSuggestions.map((suggestion, index) => (
-              <div
-                key={index}
-                style={{
-                  border: '2px solid #e5e7f5',
-                  borderRadius: '12px',
-                  padding: '20px',
-                  marginBottom: '16px',
-                  backgroundColor: suggestion.validated ? '#f0f9ff' : 'white'
-                }}
-              >
-                <label style={{ display: 'flex', alignItems: 'flex-start', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={suggestion.validated}
-                    onChange={(e) => {
-                      const updated = [...blindSpotSuggestions];
-                      updated[index].validated = e.target.checked;
-                      setBlindSpotSuggestions(updated);
-                    }}
-                    style={{ 
-                      marginRight: '12px',
-                      marginTop: '4px',
-                      width: '18px',
-                      height: '18px'
-                    }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ 
-                      fontWeight: 600, 
-                      fontSize: '16px',
-                      color: '#1a1a2e',
-                      marginBottom: '8px'
-                    }}>
-                      {suggestion.name}
-                    </div>
-                    {suggestion.evidence && (
-                      <div style={{ 
-                        fontSize: '14px',
-                        color: '#4a4a5e',
-                        marginBottom: '6px'
-                      }}>
-                        <strong>Evidence:</strong> {suggestion.evidence}
-                      </div>
-                    )}
-                    {suggestion.whyItMatters && (
-                      <div style={{ 
-                        fontSize: '14px',
-                        color: '#4a4a5e'
-                      }}>
-                        <strong>Why it matters:</strong> {suggestion.whyItMatters}
-                      </div>
-                    )}
-                  </div>
-                </label>
-              </div>
-            ))}
-          </div>
-
-          {/* AI Helper Button */}
-          {currentQuestion.hasAIHelper && (
-            <div style={{ marginBottom: '24px' }}>
-              <button
-                onClick={() => handleAIHelperClick(currentQuestion)}
-                style={{
-                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                  color: 'white',
-                  padding: '12px 20px',
+        ) : isEditMode ? (
+          /* EDIT MODE: JSON Editor */
+          <div>
+            {isJsonFormat ? (
+              <>
+                <div style={{ 
+                  marginBottom: '20px', 
+                  padding: '16px',
+                  background: '#f0f7ff',
+                  border: '1px solid #bfdbfe',
                   borderRadius: '8px',
-                  border: 'none',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'transform 0.2s, box-shadow 0.2s',
-                  boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)'
-                }}
-                onMouseOver={(e) => {
-                  e.target.style.transform = 'translateY(-2px)';
-                  e.target.style.boxShadow = '0 6px 16px rgba(102, 126, 234, 0.4)';
-                }}
-                onMouseOut={(e) => {
-                  e.target.style.transform = 'translateY(0)';
-                  e.target.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.3)';
-                }}
-              >
-                {currentQuestion.aiHelperText}
-              </button>
-            </div>
-          )}
-
-          {/* Navigation */}
-          <div style={{ 
-            display: 'flex', 
-            gap: '12px',
-            marginTop: '32px'
-          }}>
-            {currentQuestionIndex > 0 && (
-              <button
-                onClick={handlePrevious}
-                style={{
-                  padding: '16px 24px',
-                  borderRadius: '10px',
-                  border: '2px solid #e5e7f5',
-                  background: 'white',
-                  color: '#667eea',
-                  fontSize: '16px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'all 0.2s'
-                }}
-              >
-                ← Previous
-              </button>
-            )}
-            <button
-              onClick={handleNext}
-              style={{
-                flex: 1,
-                padding: '16px 32px',
-                borderRadius: '10px',
-                border: 'none',
-                background: 'linear-gradient(to right, #667eea 0%, #764ba2 100%)',
-                color: 'white',
-                fontSize: '16px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                boxShadow: '0 4px 14px rgba(102, 126, 234, 0.4)'
-              }}
-            >
-              {currentQuestionIndex === INTERVIEW_QUESTIONS.length - 1 ? 'Complete Section →' : 'Next Question →'}
-            </button>
-          </div>
-
-          {/* Progress Indicator */}
-          <div style={{ 
-            marginTop: '24px',
-            textAlign: 'center',
-            fontSize: '14px',
-            color: '#8b8b9e'
-          }}>
-            {currentQuestion.number} of {INTERVIEW_QUESTIONS.length} questions answered
-            <div style={{ 
-              display: 'flex',
-              gap: '8px',
-              justifyContent: 'center',
-              marginTop: '12px'
-            }}>
-              {INTERVIEW_QUESTIONS.map((q, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    width: '10px',
-                    height: '10px',
-                    borderRadius: '50%',
-                    background: idx <= currentQuestionIndex ? '#667eea' : '#e5e7f5'
+                  color: '#1e40af',
+                  fontSize: '14px'
+                }}>
+                  💡 <strong>Edit your superpower profile below.</strong> All fields auto-size as you type. Changes are saved when you click "Save Changes" above.
+                </div>
+                <JsonFieldEditor 
+                  data={editedJson.superPowerProfile}
+                  onChange={(updatedData) => {
+                    setEditedJson({
+                      ...editedJson,
+                      superPowerProfile: updatedData
+                    });
                   }}
                 />
-              ))}
-            </div>
+              </>
+            ) : (
+              <div style={{ 
+                padding: '20px',
+                background: '#fef3c7',
+                border: '1px solid #fbbf24',
+                borderRadius: '8px',
+                color: '#92400e'
+              }}>
+                ⚠️ <strong>Legacy Format.</strong> Cannot edit. Please use "Redo from Start".
+              </div>
+            )}
           </div>
-        </div>
+        ) : (
+          /* VIEW MODE: Formatted Display */
+          <div>
+            {isJsonFormat ? (
+              /* JSON Format - Show structured fields */
+              <div style={{
+                padding: '24px',
+                background: '#f8f9fd',
+                border: '2px solid #e5e7f5',
+                borderRadius: '12px'
+              }}>
+                <JsonFieldDisplay 
+                  data={superPowersData.superPowerProfile}
+                />
+
+                {/* Metadata */}
+                <div style={{
+                  paddingTop: '16px',
+                  marginTop: '20px',
+                  borderTop: '1px solid #e5e7f5',
+                  fontSize: '12px',
+                  color: '#6b6b7e'
+                }}>
+                  <div><strong>Source:</strong> {superPowersData.source || 'N/A'}</div>
+                  {superPowersData.aiProvider && (
+                    <div><strong>AI Provider:</strong> {superPowersData.aiProvider}</div>
+                  )}
+                  {superPowersData.generatedAt && (
+                    <div><strong>Generated:</strong> {new Date(superPowersData.generatedAt).toLocaleString()}</div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Legacy format */
+              <div style={{
+                padding: '20px',
+                background: '#fef3c7',
+                border: '1px solid #fbbf24',
+                borderRadius: '8px',
+                color: '#92400e'
+              }}>
+                ⚠️ <strong>Legacy Format.</strong> Use "Redo from Start" to update to new format.
+              </div>
+            )}
+          </div>
+        )}
       </SectionLayout>
     );
   }
 
-  // Regular text question rendering (Q1-Q3)
-  return (
-    <SectionLayout
-      title="Part 3. Superpowers"
-      description=""
-      progress={null}
-      logoUrl={logoUrl}
-    >
-      <div className="section-container">
-        {/* Question Header */}
-        <div style={{ marginBottom: '12px' }}>
-          <div style={{ 
-            fontSize: '14px', 
-            fontWeight: 600, 
-            color: '#667eea',
-            marginBottom: '8px' 
-          }}>
-            Question {currentQuestion.number} of {INTERVIEW_QUESTIONS.length}
-          </div>
-          <h2 style={{ 
-            fontSize: '20px', 
-            fontWeight: 600, 
-            color: '#1a1a2e',
-            marginBottom: '12px',
-            lineHeight: '1.4'
-          }}>
-            {currentQuestion.question}
+  // Review mode for onboarding (simpler, just show completion)
+  if (flowState === 'review' && mode === 'onboarding') {
+    return (
+      <SectionLayout title="Part 3: Your Superpowers" progress={progress} logoUrl={logoUrl}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px', textAlign: 'center' }}>
+          <div style={{ fontSize: '64px', marginBottom: '20px' }}>✅</div>
+          <h2 style={{ fontSize: '28px', fontWeight: 600, color: '#1a1a2e', marginBottom: '16px' }}>
+            Superpower Profile Complete!
           </h2>
-          <div style={{ 
-            fontSize: '15px', 
-            color: '#6b6b7e',
-            marginBottom: '8px'
-          }}>
-            {currentQuestion.description}
-          </div>
-          {currentQuestion.subtext && (
-            <ul style={{
-              fontSize: '14px',
-              color: '#8b8b9e',
-              fontStyle: 'italic',
-              marginLeft: '20px',
-              marginBottom: '20px'
-            }}>
-              {currentQuestion.subtext.map((item, idx) => (
-                <li key={idx} style={{ marginBottom: '4px' }}>{item}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {/* Example */}
-        {currentQuestion.example && (
-          <div style={{
-            background: '#f8f9fd',
-            padding: '16px',
-            borderRadius: '8px',
-            marginBottom: '20px',
-            borderLeft: '3px solid #667eea'
-          }}>
-            <div style={{ 
-              fontSize: '12px',
-              fontWeight: 600,
-              color: '#667eea',
-              marginBottom: '8px',
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px'
-            }}>
-              Example:
-            </div>
-            <div style={{ 
-              fontSize: '14px',
-              color: '#4a4a5e',
-              fontStyle: 'italic',
-              lineHeight: '1.6'
-            }}>
-              {currentQuestion.example}
-            </div>
-          </div>
-        )}
-
-        {/* Textarea */}
-        <div style={{ marginBottom: '20px' }}>
-          <textarea
-            ref={el => textareaRefs.current[currentQuestion.key] = el}
-            value={answers[currentQuestion.key] || ''}
-            onChange={(e) => handleAnswerChange(currentQuestion.key, e.target.value)}
-            placeholder={currentQuestion.placeholder}
-            rows={currentQuestion.rows}
-            style={{
-              width: '100%',
-              padding: '16px',
-              fontSize: '16px',
-              lineHeight: '1.6',
+          <p style={{ fontSize: '16px', color: '#6b6b7e', marginBottom: '32px' }}>
+            Your superpower profile has been generated and saved. You can continue to the next section or redo this part.
+          </p>
+          
+          {superPowersData && superPowersData.superPowerProfile && (
+            <div style={{
+              padding: '24px',
+              background: '#f8f9fd',
               border: '2px solid #e5e7f5',
-              borderRadius: '10px',
-              fontFamily: 'inherit',
-              resize: 'vertical',
-              transition: 'border-color 0.2s',
-              background: '#fafbff'
-            }}
-            onFocus={(e) => {
-              e.target.style.borderColor = '#667eea';
-              e.target.style.background = 'white';
-            }}
-            onBlur={(e) => {
-              e.target.style.borderColor = '#e5e7f5';
-              e.target.style.background = '#fafbff';
-            }}
-          />
-        </div>
-
-        {/* AI Helper Button */}
-        {currentQuestion.hasAIHelper && (
-          <div style={{ marginBottom: '24px' }}>
+              borderRadius: '12px',
+              marginBottom: '32px',
+              textAlign: 'left'
+            }}>
+              <JsonFieldDisplay 
+                data={superPowersData.superPowerProfile}
+              />
+            </div>
+          )}
+          
+          {/* Button Group */}
+          <div style={{
+            display: 'flex',
+            gap: '16px',
+            justifyContent: 'center',
+            alignItems: 'center'
+          }}>
+            {/* Redo Button */}
             <button
-              onClick={() => handleAIHelperClick(currentQuestion)}
+              onClick={handleRedo}
               style={{
-                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                color: 'white',
-                padding: '12px 20px',
-                borderRadius: '8px',
-                border: 'none',
-                fontSize: '14px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'transform 0.2s, box-shadow 0.2s',
-                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)'
-              }}
-              onMouseOver={(e) => {
-                e.target.style.transform = 'translateY(-2px)';
-                e.target.style.boxShadow = '0 6px 16px rgba(102, 126, 234, 0.4)';
-              }}
-              onMouseOut={(e) => {
-                e.target.style.transform = 'translateY(0)';
-                e.target.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.3)';
-              }}
-            >
-              {currentQuestion.aiHelperText}
-            </button>
-          </div>
-        )}
-
-        {/* Navigation */}
-        <div style={{ 
-          display: 'flex', 
-          gap: '12px',
-          marginTop: '32px'
-        }}>
-          {currentQuestionIndex > 0 && (
-            <button
-              onClick={handlePrevious}
-              style={{
-                padding: '16px 24px',
-                borderRadius: '10px',
-                border: '2px solid #e5e7f5',
+                padding: '16px 32px',
                 background: 'white',
                 color: '#667eea',
+                border: '2px solid #667eea',
+                borderRadius: '12px',
                 fontSize: '16px',
                 fontWeight: 600,
                 cursor: 'pointer',
                 transition: 'all 0.2s'
               }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.background = '#667eea';
+                e.currentTarget.style.color = 'white';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.background = 'white';
+                e.currentTarget.style.color = '#667eea';
+              }}
             >
-              ← Previous
+              🔄 Redo from Start
             </button>
-          )}
-          <button
-            onClick={handleNext}
-            disabled={!answers[currentQuestion.key]?.trim()}
-            style={{
-              flex: 1,
-              padding: '16px 32px',
-              borderRadius: '10px',
-              border: 'none',
-              background: answers[currentQuestion.key]?.trim() 
-                ? 'linear-gradient(to right, #667eea 0%, #764ba2 100%)'
-                : '#e5e7f5',
-              color: answers[currentQuestion.key]?.trim() ? 'white' : '#a0a0b0',
-              fontSize: '16px',
-              fontWeight: 600,
-              cursor: answers[currentQuestion.key]?.trim() ? 'pointer' : 'not-allowed',
-              transition: 'all 0.2s',
-              boxShadow: answers[currentQuestion.key]?.trim() 
-                ? '0 4px 14px rgba(102, 126, 234, 0.4)'
-                : 'none'
-            }}
-          >
-            Next Question →
-          </button>
-        </div>
-
-        {/* Progress Indicator */}
-        <div style={{ 
-          marginTop: '24px',
-          textAlign: 'center',
-          fontSize: '14px',
-          color: '#8b8b9e'
-        }}>
-          {currentQuestion.number} of {INTERVIEW_QUESTIONS.length} questions answered
-          <div style={{ 
-            display: 'flex',
-            gap: '8px',
-            justifyContent: 'center',
-            marginTop: '12px'
-          }}>
-            {INTERVIEW_QUESTIONS.map((q, idx) => (
-              <div
-                key={idx}
-                style={{
-                  width: '10px',
-                  height: '10px',
-                  borderRadius: '50%',
-                  background: idx <= currentQuestionIndex ? '#667eea' : '#e5e7f5'
-                }}
-              />
-            ))}
+            
+            {/* Continue Button */}
+            <button
+              onClick={() => {
+                if (onComplete) {
+                  onComplete({
+                    sectionId: 'superPowers',
+                    data: superPowersData
+                  });
+                }
+              }}
+              style={{
+                padding: '16px 48px',
+                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                color: 'white',
+                border: 'none',
+                borderRadius: '12px',
+                fontSize: '16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
+                transition: 'all 0.2s'
+              }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.transform = 'translateY(-2px)';
+                e.currentTarget.style.boxShadow = '0 6px 16px rgba(102, 126, 234, 0.4)';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.transform = 'translateY(0)';
+                e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.3)';
+              }}
+            >
+              Continue to Next Section →
+            </button>
           </div>
+
         </div>
-      </div>
-    </SectionLayout>
-  );
+      </SectionLayout>
+    );
+  }
+
+  return null;
 }
 
-// Helper Components for View/Edit Mode
-function Section({ title, children }) {
-  return (
-    <div style={{ marginBottom: '40px' }}>
-      <h2 style={{ 
-        fontSize: '24px', 
-        fontWeight: 600, 
-        color: '#1a1a2e',
-        marginBottom: '20px',
-        borderBottom: '2px solid #e5e7f5',
-        paddingBottom: '12px'
-      }}>
-        {title}
-      </h2>
-      {children}
-    </div>
-  );
-}
-
-function Field({ label, value, bold }) {
-  if (!value) return null;
+/**
+ * AI Button Component - MATCHES BUYERPROFILE STYLE
+ */
+function AIButton({ provider, onClick }) {
+  const getProviderInfo = () => {
+    const info = {
+      'chatgpt': { name: 'ChatGPT', company: 'OpenAI', image: 'https://statics.myclickfunnels.com/workspace/erlRqn/image/19692037/file/64a860c0f47164e16c79c15111838613.png' },
+      'claude': { name: 'Claude', company: 'Anthropic', image: 'https://statics.myclickfunnels.com/workspace/erlRqn/image/19692035/file/cddcafb9b756666327922d7ce273d756.png' },
+      'gemini': { name: 'Gemini', company: 'Google', image: 'https://statics.myclickfunnels.com/workspace/erlRqn/image/19692036/file/82c86f59d5755c35f0898688b1283bb1.png' },
+      'other': { name: 'Other', company: 'Any AI tool', image: 'https://statics.myclickfunnels.com/workspace/erlRqn/image/19802331/file/c48822c3a8201db9aadb0db5793109ec.png' }
+    };
+    return info[provider];
+  };
+  
+  const info = getProviderInfo();
   
   return (
-    <div style={{ marginBottom: '16px' }}>
-      <div style={{ 
-        fontSize: '12px', 
-        fontWeight: 700, 
-        color: '#667eea',
-        textTransform: 'uppercase',
-        letterSpacing: '0.5px',
-        marginBottom: '6px'
-      }}>
-        {label}
+    <button
+      onClick={onClick}
+      style={{
+        background: 'white',
+        border: '2px solid #e5e7f5',
+        borderRadius: '12px',
+        padding: '16px',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '12px',
+        transition: 'all 0.2s'
+      }}
+      onMouseOver={(e) => {
+        e.currentTarget.style.borderColor = '#667eea';
+        e.currentTarget.style.boxShadow = '0 4px 12px rgba(102,126,234,0.2)';
+      }}
+      onMouseOut={(e) => {
+        e.currentTarget.style.borderColor = '#e5e7f5';
+        e.currentTarget.style.boxShadow = 'none';
+      }}
+    >
+      <img 
+        src={info.image} 
+        alt={info.name}
+        style={{
+          width: '40px',
+          height: '40px',
+          borderRadius: '8px',
+          objectFit: 'contain'
+        }}
+      />
+      <div style={{ textAlign: 'left' }}>
+        <div style={{ fontSize: '15px', fontWeight: 600, color: '#2d2d44' }}>{info.name}</div>
+        <div style={{ fontSize: '12px', color: '#9494a6' }}>{info.company}</div>
       </div>
-      <div style={{ 
-        fontSize: '15px', 
-        color: '#1a1a2e',
-        lineHeight: '1.6',
-        fontWeight: bold ? 600 : 400
-      }}>
-        {value}
-      </div>
-    </div>
+    </button>
   );
 }

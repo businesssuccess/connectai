@@ -7,6 +7,7 @@ import ConfirmationModal from '../shared/ConfirmationModal';
 import UnifiedAIOnboardingScreen from '../shared/UnifiedAIOnboardingScreen';
 import { sessionManager } from '../../../utils/sessionManager';
 import JsonFieldEditor from '../shared/JsonFieldEditor';
+import JsonFieldDisplay from '../shared/JsonFieldDisplay';
 
 /**
  * AudienceSection Component
@@ -649,6 +650,7 @@ Remember: You're a helpful analyst and discussion partner, not a document genera
           guidance: "Example: I serve experienced online coaches who already have clients but struggle with consistent content creation and clear positioning..."
         }}
         variables={{}}
+        initialValue={currentAnswer}
         onComplete={async (aiResponse) => {
           const cleanedResponse = cleanAIResponse(aiResponse);
           
@@ -774,6 +776,132 @@ Remember: You're a helpful analyst and discussion partner, not a document genera
   /**
    * REVIEW STATE (Update Mode - Show Current Data with VIEW/EDIT)
    */
+  // Onboarding mode - review existing data
+  if (flowState === 'review' && mode === 'onboarding') {
+    return (
+      <SectionLayout title="Part 1. Your Audience" progress={progress} logoUrl={logoUrl}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px', textAlign: 'center' }}>
+          <div style={{ fontSize: '64px', marginBottom: '20px' }}>✅</div>
+          <h2 style={{ fontSize: '28px', fontWeight: 600, color: '#1a1a2e', marginBottom: '16px' }}>
+            Audience Complete!
+          </h2>
+          <p style={{ fontSize: '16px', color: '#6b6b7e', marginBottom: '32px' }}>
+            Your target audience description is ready. You can continue to the next section or redo this part.
+          </p>
+          
+          {currentAnswer && (
+            <div style={{
+              padding: '24px',
+              background: '#f8f9fd',
+              border: '2px solid #e5e7f5',
+              borderRadius: '12px',
+              marginBottom: '32px',
+              textAlign: 'left'
+            }}>
+              {isJsonFormat && editedJson?.data ? (
+                <JsonFieldDisplay data={editedJson.data} />
+              ) : (
+                <div>
+                  <div style={{
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    color: '#667eea',
+                    marginBottom: '8px',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.5px'
+                  }}>
+                    Your Target Audience
+                  </div>
+                  <p style={{
+                    fontSize: '14px',
+                    color: '#4a4a5e',
+                    lineHeight: '1.7',
+                    margin: 0,
+                    whiteSpace: 'pre-wrap'
+                  }}>
+                    {currentAnswer}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+          
+          {/* Button Group */}
+          <div style={{
+            display: 'flex',
+            gap: '16px',
+            justifyContent: 'center',
+            alignItems: 'center'
+          }}>
+            {/* Redo Button */}
+            <button
+              onClick={() => {
+                const existingAnswer = editedJson?.data?.audience || editedJson?.rawText || currentAnswer;
+                setCurrentAnswer(existingAnswer);
+                setFlowState('unified-onboarding');
+              }}
+              style={{
+                padding: '16px 32px',
+                background: 'white',
+                color: '#667eea',
+                border: '2px solid #667eea',
+                borderRadius: '12px',
+                fontSize: '16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.background = '#667eea';
+                e.currentTarget.style.color = 'white';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.background = 'white';
+                e.currentTarget.style.color = '#667eea';
+              }}
+            >
+              🔄 Redo from Start
+            </button>
+            
+            {/* Continue Button */}
+            <button
+              onClick={() => {
+                if (onComplete) {
+                  onComplete({
+                    sectionId: 'audience',
+                    data: isJsonFormat ? editedJson : { audience: currentAnswer }
+                  });
+                }
+              }}
+              style={{
+                padding: '16px 48px',
+                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                color: 'white',
+                border: 'none',
+                borderRadius: '12px',
+                fontSize: '16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)',
+                transition: 'all 0.2s'
+              }}
+              onMouseOver={(e) => {
+                e.currentTarget.style.transform = 'translateY(-2px)';
+                e.currentTarget.style.boxShadow = '0 6px 16px rgba(102, 126, 234, 0.4)';
+              }}
+              onMouseOut={(e) => {
+                e.currentTarget.style.transform = 'translateY(0)';
+                e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.3)';
+              }}
+            >
+              Continue to Next Section →
+            </button>
+          </div>
+        </div>
+      </SectionLayout>
+    );
+  }
+
   if (flowState === 'review' && mode === 'update') {
     return (
       <SectionLayout
@@ -785,30 +913,51 @@ Remember: You're a helpful analyst and discussion partner, not a document genera
         {/* Action Buttons */}
         <div style={{ marginBottom: '20px', display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
           {!isEditMode ? (
-            <button
-              onClick={() => {
-                if (!isJsonFormat) {
-                  alert('Cannot edit legacy format. Your audience was saved in plain text format. To enable editing, please use the "Enhance with Connect AI" button to regenerate in the new format.');
-                  return;
-                }
-                setEditedJson(editedJson);
-                setIsEditMode(true);
-              }}
-              style={{
-                padding: '10px 20px',
-                background: '#667eea',
-                color: 'white',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: isJsonFormat ? 'pointer' : 'not-allowed',
-                fontWeight: 600,
-                fontSize: '14px',
-                opacity: isJsonFormat ? 1 : 0.6
-              }}
-              disabled={!isJsonFormat}
-            >
-              ✏️ Edit
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  if (!isJsonFormat) {
+                    alert('Cannot edit legacy format. Your audience was saved in plain text format. To enable editing, please use the "Enhance with Connect AI" button to regenerate in the new format.');
+                    return;
+                  }
+                  setEditedJson(editedJson);
+                  setIsEditMode(true);
+                }}
+                style={{
+                  padding: '10px 20px',
+                  background: '#667eea',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: isJsonFormat ? 'pointer' : 'not-allowed',
+                  fontWeight: 600,
+                  fontSize: '14px',
+                  opacity: isJsonFormat ? 1 : 0.6
+                }}
+                disabled={!isJsonFormat}
+              >
+                ✏️ Edit
+              </button>
+              <button
+                onClick={() => {
+                  const existingAnswer = editedJson?.data?.audience || editedJson?.rawText || currentAnswer;
+                  setCurrentAnswer(existingAnswer);
+                  setFlowState('unified-onboarding');
+                }}
+                style={{
+                  padding: '10px 20px',
+                  background: 'white',
+                  color: '#667eea',
+                  border: '2px solid #667eea',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '14px'
+                }}
+              >
+                🔄 Redo
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -911,37 +1060,21 @@ Remember: You're a helpful analyst and discussion partner, not a document genera
           /* VIEW MODE: Formatted Display */
           <div>
             {isJsonFormat ? (
-              /* JSON Format - Show structured fields */
+              /* JSON Format - Show structured fields with JsonFieldDisplay */
               <div style={{
                 padding: '24px',
                 background: '#f8f9fd',
                 border: '2px solid #e5e7f5',
                 borderRadius: '12px'
               }}>
-                <div style={{ marginBottom: '20px' }}>
-                  <div style={{
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    color: '#667eea',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.5px',
-                    marginBottom: '8px'
-                  }}>
-                    Your Target Audience
-                  </div>
-                  <div style={{
-                    fontSize: '16px',
-                    lineHeight: '1.8',
-                    color: '#1a1a2e',
-                    whiteSpace: 'pre-wrap'
-                  }}>
-                    {editedJson?.data?.audience || editedJson?.rawText || currentAnswer}
-                  </div>
-                </div>
+                <JsonFieldDisplay 
+                  data={editedJson.data}
+                />
 
                 {/* Metadata */}
                 <div style={{
                   paddingTop: '16px',
+                  marginTop: '20px',
                   borderTop: '1px solid #e5e7f5',
                   fontSize: '12px',
                   color: '#6b6b7e'

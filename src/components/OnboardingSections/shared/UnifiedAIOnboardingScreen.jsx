@@ -34,6 +34,7 @@ export default function UnifiedAIOnboardingScreen({
   questionContext,
   pasteFields = null, // For multi-field paste (e.g., similar + different)
   variables = {}, // Prompt variables
+  initialValue = '', // NEW: Pre-fill value for Redo functionality
   onComplete,
   onBack,
   logoUrl,
@@ -49,7 +50,7 @@ export default function UnifiedAIOnboardingScreen({
   const [pendingAIProvider, setPendingAIProvider] = useState(null);
   
   // Paste State
-  const [singleResponse, setSingleResponse] = useState('');
+  const [singleResponse, setSingleResponse] = useState(initialValue);
   const [multiFieldResponses, setMultiFieldResponses] = useState({});
   
   // UI State
